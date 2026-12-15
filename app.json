@@ -1,0 +1,38 @@
+{
+  "expo": {
+    "name": "Dudu & Bubu Balance",
+    "slug": "dudu-bubu-balance",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": false,
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#FFF8F6"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.antigravity.dudubububalance"
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#FFF8F6",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "package": "com.antigravity.dudubububalance"
+    },
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "name": "Dudu & Bubu Balance",
+      "shortName": "Dudu & Bubu",
+      "themeColor": "#F7F6F2",
+      "backgroundColor": "#F7F6F2",
+      "display": "standalone",
+      "output": "single"
+    }
+  }
+}

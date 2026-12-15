@@ -1,0 +1,591 @@
+import http from 'node:http';
+import { pool, initDatabase, withTransaction } from './db.js';
+
+const PORT = Number(process.env.PORT || 3001);
+const DEFAULT_PAIR_CODE = 'BUBU-7429';
+
+function sendJson(res, statusCode, payload) {
+  res.writeHead(statusCode, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, x-pair-code',
+  });
+  res.end(JSON.stringify(payload));
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let raw = '';
+    req.on('data', (chunk) => {
+      raw += chunk;
+      if (raw.length > 2 * 1024 * 1024) {
+        reject(new Error('Payload too large'));
+      }
+    });
+    req.on('end', () => {
+      if (!raw) return resolve({});
+      try {
+        resolve(JSON.parse(raw));
+      } catch {
+        reject(new Error('Invalid JSON'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function addMonthsToISODate(isoDate, monthsToAdd) {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dt = new Date(y, (m - 1) + monthsToAdd, d || 1);
+  const yy = dt.getFullYear();
+  const mm = String(dt.getMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
+}
+
+function mapCoupleRow(row) {
+  return {
+    id: row.id,
+    partner1: {
+      id: 'dudu',
+      name: row.partner1_name,
+      avatarMood: 'happy',
+      color: '#5C4033',
+      themeColor: '#8D6E63',
+    },
+    partner2: {
+      id: 'bubu',
+      name: row.partner2_name,
+      avatarMood: 'love',
+      color: '#DB2777',
+      themeColor: '#EC4899',
+    },
+    coupleSince: row.couple_since instanceof Date
+      ? row.couple_since.toISOString().split('T')[0]
+      : String(row.couple_since).slice(0, 10),
+    pairCode: row.pair_code,
+    currency: row.currency,
+    isSynced: true,
+    lastSyncedAt: 'PostgreSQL ile senkronize',
+    monthlyBudget: Number(row.monthly_budget),
+    salaryDay: Number(row.salary_day || 1),
+  };
+}
+
+function mapCardRow(row) {
+  const totalLimit = Number(row.total_limit);
+  const currentDebt = Number(row.current_debt);
+  return {
+    id: row.id,
+    bank: row.bank,
+    bankName: row.bank_name,
+    cardName: row.card_name,
+    cardType: row.card_type,
+    owner: row.owner,
+    cardNumberLast4: row.card_number_last4,
+    totalLimit,
+    currentDebt,
+    availableLimit: Math.max(0, totalLimit - currentDebt),
+    statementDay: row.statement_day,
+    dueDay: row.due_day,
+    interestRateMonthly: Number(row.interest_rate_monthly),
+    minimumPaymentRate: Number(row.minimum_payment_rate),
+    color: row.color,
+    accentColor: row.accent_color,
+  };
+}
+
+function mapTransactionRow(row) {
+  return {
+    id: row.id,
+    title: row.title,
+    amount: Number(row.amount),
+    type: row.type,
+    category: row.category,
+    categoryLabel: row.category_label,
+    paidBy: row.paid_by,
+    split: {
+      type: row.split_type,
+      duduAmount: Number(row.dudu_amount),
+      bubuAmount: Number(row.bubu_amount),
+    },
+    cardId: row.card_id || undefined,
+    date: row.tx_date instanceof Date
+      ? row.tx_date.toISOString().split('T')[0]
+      : String(row.tx_date).slice(0, 10),
+    note: row.note || undefined,
+    isRecurring: row.is_recurring,
+    isInterestOrFee: row.is_interest_or_fee,
+    interestDetails: row.interest_details || undefined,
+    installmentCount: row.installment_count || 1,
+    installmentIndex: row.installment_index || 1,
+    installmentGroupId: row.installment_group_id || undefined,
+    tags: Array.isArray(row.tags) ? row.tags : [],
+  };
+}
+
+function mapGoalRow(row, historyRows) {
+  return {
+    id: row.id,
+    title: row.title,
+    targetAmount: Number(row.target_amount),
+    currentAmount: Number(row.current_amount),
+    monthlyTarget: Number(row.monthly_target),
+    targetDate: row.target_date,
+    category: row.category,
+    icon: row.icon,
+    duduContribution: Number(row.dudu_contribution),
+    bubuContribution: Number(row.bubu_contribution),
+    history: historyRows
+      .filter((h) => h.goal_id === row.id)
+      .map((h) => ({
+        id: h.id,
+        date: h.entry_date instanceof Date
+          ? h.entry_date.toISOString().split('T')[0]
+          : String(h.entry_date).slice(0, 10),
+        amount: Number(h.amount),
+        by: h.by_partner,
+        note: h.note || undefined,
+      })),
+  };
+}
+
+function mapCategoryBudgetRow(row) {
+  return {
+    id: row.id,
+    category: row.category,
+    monthlyLimit: Number(row.monthly_limit),
+  };
+}
+
+function mapSettlementRow(row) {
+  return {
+    id: row.id,
+    amount: Number(row.amount),
+    fromPartner: row.from_partner,
+    toPartner: row.to_partner,
+    settledAt: row.settled_at instanceof Date
+      ? row.settled_at.toISOString().split('T')[0]
+      : String(row.settled_at).slice(0, 10),
+    note: row.note || undefined,
+  };
+}
+
+async function getOrCreateCouple(pairCodeRaw) {
+  const pairCode = (pairCodeRaw || DEFAULT_PAIR_CODE).trim().toUpperCase();
+  const existing = await pool.query('SELECT * FROM couples WHERE pair_code = $1', [pairCode]);
+  if (existing.rows.length > 0) {
+    return existing.rows[0];
+  }
+  const id = `couple-${Date.now()}`;
+  const inserted = await pool.query(
+    `INSERT INTO couples (id, pair_code, partner1_name, partner2_name)
+     VALUES ($1, $2, 'Berkay', 'Sultan')
+     RETURNING *`,
+    [id, pairCode]
+  );
+  return inserted.rows[0];
+}
+
+async function insertSingleTransactionRow(client, coupleId, tx, skipCardUpdate = false) {
+  await client.query(
+    `INSERT INTO transactions (
+      id, couple_id, title, amount, type, category, category_label,
+      paid_by, split_type, dudu_amount, bubu_amount, card_id,
+      tx_date, note, is_recurring, is_interest_or_fee, interest_details,
+      installment_count, installment_index, installment_group_id, tags
+    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`,
+    [
+      tx.id,
+      coupleId,
+      tx.title,
+      tx.amount,
+      tx.type,
+      tx.category,
+      tx.categoryLabel || tx.category,
+      tx.paidBy,
+      tx.split?.type || 'equal',
+      tx.split?.duduAmount ?? 0,
+      tx.split?.bubuAmount ?? 0,
+      tx.cardId || null,
+      tx.date,
+      tx.note || null,
+      Boolean(tx.isRecurring),
+      Boolean(tx.isInterestOrFee),
+      tx.interestDetails ? JSON.stringify(tx.interestDetails) : null,
+      tx.installmentCount || 1,
+      tx.installmentIndex || 1,
+      tx.installmentGroupId || null,
+      Array.isArray(tx.tags) ? tx.tags : [],
+    ]
+  );
+
+  if (!skipCardUpdate && tx.cardId && (tx.type === 'expense' || tx.type === 'interest_fee')) {
+    await client.query(
+      `UPDATE cards
+       SET current_debt = current_debt + $1
+       WHERE id = $2 AND couple_id = $3`,
+      [tx.amount, tx.cardId, coupleId]
+    );
+  }
+}
+
+async function insertTransactionWithInstallments(client, coupleId, tx) {
+  const count = Math.max(1, Math.min(24, Number(tx.installmentCount || 1)));
+
+  if (count === 1) {
+    await insertSingleTransactionRow(client, coupleId, tx, false);
+    return;
+  }
+
+  // Split into monthly installments; full debt hits the card immediately
+  const groupId = tx.installmentGroupId || `inst-${Date.now()}`;
+  const perAmount = Number((tx.amount / count).toFixed(2));
+  const perDudu = Number(((tx.split?.duduAmount ?? 0) / count).toFixed(2));
+  const perBubu = Number(((tx.split?.bubuAmount ?? 0) / count).toFixed(2));
+
+  for (let i = 0; i < count; i++) {
+    const instTx = {
+      ...tx,
+      id: `${tx.id}-p${i + 1}`,
+      amount: perAmount,
+      split: {
+        type: tx.split?.type || 'equal',
+        duduAmount: perDudu,
+        bubuAmount: perBubu,
+      },
+      date: addMonthsToISODate(tx.date, i),
+      installmentCount: count,
+      installmentIndex: i + 1,
+      installmentGroupId: groupId,
+    };
+    await insertSingleTransactionRow(client, coupleId, instTx, true);
+  }
+
+  if (tx.cardId && (tx.type === 'expense' || tx.type === 'interest_fee')) {
+    await client.query(
+      `UPDATE cards
+       SET current_debt = current_debt + $1
+       WHERE id = $2 AND couple_id = $3`,
+      [tx.amount, tx.cardId, coupleId]
+    );
+  }
+}
+
+const server = http.createServer(async (req, res) => {
+  if (req.method === 'OPTIONS') {
+    return sendJson(res, 204, {});
+  }
+
+  const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+  const pathname = url.pathname;
+  const pairCode = req.headers['x-pair-code'];
+
+  try {
+    if (req.method === 'GET' && pathname === '/health') {
+      await pool.query('SELECT 1');
+      return sendJson(res, 200, { ok: true, db: 'postgresql' });
+    }
+
+    const couple = await getOrCreateCouple(pairCode);
+
+    if (req.method === 'GET' && pathname === '/api/sync') {
+      const [cardsRes, txRes, goalsRes, historyRes, catBudgetsRes, settlementsRes] = await Promise.all([
+        pool.query('SELECT * FROM cards WHERE couple_id = $1 ORDER BY created_at ASC', [couple.id]),
+        pool.query('SELECT * FROM transactions WHERE couple_id = $1 ORDER BY tx_date DESC, created_at DESC', [couple.id]),
+        pool.query('SELECT * FROM savings_goals WHERE couple_id = $1 ORDER BY created_at ASC', [couple.id]),
+        pool.query('SELECT * FROM goal_history WHERE couple_id = $1 ORDER BY entry_date DESC, created_at DESC', [couple.id]),
+        pool.query('SELECT * FROM category_budgets WHERE couple_id = $1 ORDER BY category ASC', [couple.id]),
+        pool.query('SELECT * FROM settlements WHERE couple_id = $1 ORDER BY settled_at DESC, created_at DESC', [couple.id]),
+      ]);
+
+      return sendJson(res, 200, {
+        profile: mapCoupleRow(couple),
+        cards: cardsRes.rows.map(mapCardRow),
+        transactions: txRes.rows.map(mapTransactionRow),
+        goals: goalsRes.rows.map((g) => mapGoalRow(g, historyRes.rows)),
+        categoryBudgets: catBudgetsRes.rows.map(mapCategoryBudgetRow),
+        settlements: settlementsRes.rows.map(mapSettlementRow),
+      });
+    }
+
+    if (req.method === 'PUT' && pathname === '/api/profile') {
+      const body = await readBody(req);
+      const updated = await pool.query(
+        `UPDATE couples
+         SET partner1_name = COALESCE($1, partner1_name),
+             partner2_name = COALESCE($2, partner2_name),
+             monthly_budget = COALESCE($3, monthly_budget),
+             salary_day = COALESCE($4, salary_day),
+             updated_at = NOW()
+         WHERE id = $5
+         RETURNING *`,
+        [
+          body.partner1?.name || null,
+          body.partner2?.name || null,
+          body.monthlyBudget ?? null,
+          body.salaryDay ?? null,
+          couple.id,
+        ]
+      );
+      return sendJson(res, 200, { profile: mapCoupleRow(updated.rows[0]) });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/transactions') {
+      const tx = await readBody(req);
+      await withTransaction(async (client) => {
+        await insertTransactionWithInstallments(client, couple.id, tx);
+      });
+      return sendJson(res, 201, { ok: true, id: tx.id });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/transactions/batch') {
+      const body = await readBody(req);
+      const list = Array.isArray(body.transactions) ? body.transactions : [];
+      await withTransaction(async (client) => {
+        for (const tx of list) {
+          await insertTransactionWithInstallments(client, couple.id, tx);
+        }
+      });
+      return sendJson(res, 201, { ok: true, count: list.length });
+    }
+
+    if (req.method === 'PUT' && pathname.startsWith('/api/transactions/')) {
+      const txId = decodeURIComponent(pathname.replace('/api/transactions/', ''));
+      const tx = await readBody(req);
+      await withTransaction(async (client) => {
+        const oldRes = await client.query(
+          'SELECT * FROM transactions WHERE id = $1 AND couple_id = $2',
+          [txId, couple.id]
+        );
+        if (oldRes.rows.length === 0) {
+          throw new Error('Transaction not found');
+        }
+        const old = oldRes.rows[0];
+
+        // Reverse old card debt if applicable
+        if (old.card_id && (old.type === 'expense' || old.type === 'interest_fee')) {
+          await client.query(
+            'UPDATE cards SET current_debt = GREATEST(0, current_debt - $1) WHERE id = $2 AND couple_id = $3',
+            [Number(old.amount), old.card_id, couple.id]
+          );
+        }
+
+        await client.query(
+          `UPDATE transactions
+           SET title = $1, amount = $2, type = $3, category = $4, category_label = $5,
+               paid_by = $6, split_type = $7, dudu_amount = $8, bubu_amount = $9,
+               card_id = $10, tx_date = $11, note = $12, is_recurring = $13,
+               is_interest_or_fee = $14, tags = $15
+           WHERE id = $16 AND couple_id = $17`,
+          [
+            tx.title,
+            tx.amount,
+            tx.type,
+            tx.category,
+            tx.categoryLabel || tx.category,
+            tx.paidBy,
+            tx.split?.type || 'equal',
+            tx.split?.duduAmount ?? 0,
+            tx.split?.bubuAmount ?? 0,
+            tx.cardId || null,
+            tx.date,
+            tx.note || null,
+            Boolean(tx.isRecurring),
+            Boolean(tx.isInterestOrFee),
+            Array.isArray(tx.tags) ? tx.tags : [],
+            txId,
+            couple.id,
+          ]
+        );
+
+        // Apply new card debt if applicable
+        if (tx.cardId && (tx.type === 'expense' || tx.type === 'interest_fee')) {
+          await client.query(
+            'UPDATE cards SET current_debt = current_debt + $1 WHERE id = $2 AND couple_id = $3',
+            [tx.amount, tx.cardId, couple.id]
+          );
+        }
+      });
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (req.method === 'DELETE' && pathname.startsWith('/api/transactions/')) {
+      const txId = decodeURIComponent(pathname.replace('/api/transactions/', ''));
+      await withTransaction(async (client) => {
+        const oldRes = await client.query(
+          'SELECT * FROM transactions WHERE id = $1 AND couple_id = $2',
+          [txId, couple.id]
+        );
+        if (oldRes.rows.length > 0) {
+          const old = oldRes.rows[0];
+          if (old.card_id && (old.type === 'expense' || old.type === 'interest_fee')) {
+            await client.query(
+              'UPDATE cards SET current_debt = GREATEST(0, current_debt - $1) WHERE id = $2 AND couple_id = $3',
+              [Number(old.amount), old.card_id, couple.id]
+            );
+          }
+          await client.query('DELETE FROM transactions WHERE id = $1 AND couple_id = $2', [txId, couple.id]);
+        }
+      });
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/cards') {
+      const card = await readBody(req);
+      await pool.query(
+        `INSERT INTO cards (
+          id, couple_id, bank, bank_name, card_name, card_type, owner,
+          card_number_last4, total_limit, current_debt, statement_day, due_day,
+          interest_rate_monthly, minimum_payment_rate, color, accent_color
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+        [
+          card.id,
+          couple.id,
+          card.bank,
+          card.bankName,
+          card.cardName,
+          card.cardType || 'credit',
+          card.owner,
+          card.cardNumberLast4,
+          card.totalLimit,
+          card.currentDebt || 0,
+          card.statementDay || 15,
+          card.dueDay || 25,
+          card.interestRateMonthly || 4.25,
+          card.minimumPaymentRate || 20,
+          card.color || '#27272A',
+          card.accentColor || '#3F3F46',
+        ]
+      );
+      return sendJson(res, 201, { ok: true, id: card.id });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/goals') {
+      const goal = await readBody(req);
+      await pool.query(
+        `INSERT INTO savings_goals (
+          id, couple_id, title, target_amount, current_amount, monthly_target,
+          target_date, category, icon, dudu_contribution, bubu_contribution
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+        [
+          goal.id,
+          couple.id,
+          goal.title,
+          goal.targetAmount,
+          goal.currentAmount || 0,
+          goal.monthlyTarget || 0,
+          goal.targetDate,
+          goal.category || 'other',
+          goal.icon || 'sparkles-outline',
+          goal.duduContribution || 0,
+          goal.bubuContribution || 0,
+        ]
+      );
+      return sendJson(res, 201, { ok: true, id: goal.id });
+    }
+
+    if (req.method === 'POST' && pathname.match(/^\/api\/goals\/[^/]+\/contribute$/)) {
+      const goalId = decodeURIComponent(pathname.split('/')[3]);
+      const { amount, by, note } = await readBody(req);
+      const isJoint = by === 'joint';
+      const duduAdd = isJoint ? amount / 2 : by === 'dudu' ? amount : 0;
+      const bubuAdd = isJoint ? amount / 2 : by === 'bubu' ? amount : 0;
+      const today = new Date().toISOString().split('T')[0];
+
+      await withTransaction(async (client) => {
+        const goalRes = await client.query(
+          `UPDATE savings_goals
+           SET current_amount = current_amount + $1,
+               dudu_contribution = dudu_contribution + $2,
+               bubu_contribution = bubu_contribution + $3
+           WHERE id = $4 AND couple_id = $5
+           RETURNING title`,
+          [amount, duduAdd, bubuAdd, goalId, couple.id]
+        );
+        if (goalRes.rows.length === 0) {
+          throw new Error('Goal not found');
+        }
+
+        await client.query(
+          `INSERT INTO goal_history (id, goal_id, couple_id, amount, by_partner, note, entry_date)
+           VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+          [`gh-${Date.now()}`, goalId, couple.id, amount, isJoint ? 'dudu' : by, note || null, today]
+        );
+
+        await insertSingleTransactionRow(client, couple.id, {
+          id: `savings-tx-${Date.now()}`,
+          title: `${goalRes.rows[0].title} Kumbarası`,
+          amount,
+          type: 'savings',
+          category: 'savings',
+          categoryLabel: 'Düzenli Birikim',
+          paidBy: by,
+          split: {
+            type: isJoint ? 'equal' : by === 'dudu' ? 'dudu_100' : 'bubu_100',
+            duduAmount: duduAdd,
+            bubuAmount: bubuAdd,
+          },
+          date: today,
+          note,
+        }, true);
+      });
+
+      return sendJson(res, 201, { ok: true });
+    }
+
+    if (req.method === 'PUT' && pathname === '/api/category-budgets') {
+      const { category, monthlyLimit } = await readBody(req);
+      const id = `cb-${couple.id}-${category}`;
+      await pool.query(
+        `INSERT INTO category_budgets (id, couple_id, category, monthly_limit, updated_at)
+         VALUES ($1, $2, $3, $4, NOW())
+         ON CONFLICT (couple_id, category)
+         DO UPDATE SET monthly_limit = EXCLUDED.monthly_limit, updated_at = NOW()`,
+        [id, couple.id, category, monthlyLimit]
+      );
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/settlements') {
+      const { amount, fromPartner, toPartner, note } = await readBody(req);
+      const id = `stl-${Date.now()}`;
+      const today = new Date().toISOString().split('T')[0];
+      await pool.query(
+        `INSERT INTO settlements (id, couple_id, amount, from_partner, to_partner, settled_at, note)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [id, couple.id, amount, fromPartner, toPartner, today, note || 'Hesaplaşıldı']
+      );
+      return sendJson(res, 201, { ok: true, id });
+    }
+
+    if (req.method === 'DELETE' && pathname === '/api/couple/reset') {
+      await withTransaction(async (client) => {
+        await client.query('DELETE FROM settlements WHERE couple_id = $1', [couple.id]);
+        await client.query('DELETE FROM category_budgets WHERE couple_id = $1', [couple.id]);
+        await client.query('DELETE FROM goal_history WHERE couple_id = $1', [couple.id]);
+        await client.query('DELETE FROM savings_goals WHERE couple_id = $1', [couple.id]);
+        await client.query('DELETE FROM transactions WHERE couple_id = $1', [couple.id]);
+        await client.query('DELETE FROM cards WHERE couple_id = $1', [couple.id]);
+      });
+      return sendJson(res, 200, { ok: true });
+    }
+
+    return sendJson(res, 404, { error: 'Not found' });
+  } catch (err) {
+    console.error('[API Error]', err);
+    return sendJson(res, 500, { error: err.message || 'Internal server error' });
+  }
+});
+
+initDatabase()
+  .then(() => {
+    server.listen(PORT, '0.0.0.0', () => {
+      console.log(`[dudu-bubu-server] PostgreSQL connected & API listening on http://localhost:${PORT}`);
+    });
+  })
+  .catch((err) => {
+    console.error('[dudu-bubu-server] Failed to initialize database:', err);
+    process.exit(1);
+  });
