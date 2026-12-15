@@ -1,53 +1,81 @@
-# Ücretsiz Bulut Yayınlama Rehberi (Sunucusuz / Küçük Çevre)
+# Dudu & Bubu Balance — Yayınlama Mimarisi, Platformlar ve Akış
 
-Bu rehber ile kendi sunucunuz olmadan **Dudu & Bubu Balance** uygulamasını tamamen ücretsiz servisler üzerinde yayınlayabilir, telefonunuza uygulama gibi kurabilir ve küçük bir arkadaş çevresiyle paylaşabilirsiniz.
-
----
-
-## 1. Adım: Ücretsiz PostgreSQL Veritabanı (Neon.tech)
-
-1. [neon.tech](https://neon.tech) adresinden ücretsiz hesap açın ve yeni bir proje oluşturun (ör. `dudu-bubu-balance`, bölge: Frankfurt `eu-central-1`).
-2. Açılan ekrandaki **Connection String (`DATABASE_URL`)** adresini kopyalayın:
-   ```
-   postgresql://neondb_owner:SIFRE@ep-xxx.eu-central-1.aws.neon.tech/neondb?sslmode=require
-   ```
-   *(Tablolar ilk açılışta `server/src/server.js` tarafından otomatik oluşturulur; ekstra SQL çalıştırmanıza gerek yoktur.)*
+Bu doküman **Dudu & Bubu Balance** uygulamasının canlıya alınan tüm platformlarını, uçtan uca veri akışını ve güncelleme sürecini özetler.
 
 ---
 
-## 2. Adım: Ücretsiz Backend API (Render.com)
+## 1. Platformlar ve Canlı Adresler
 
-Projeyi GitHub'a yükledikten sonra:
-
-1. [render.com](https://render.com) → **New +** → **Blueprint** (veya **Web Service**) seçin ve GitHub reponuzu bağlayın.
-2. Kök dizindeki `render.yaml` ayarları otomatik okunur (`rootDir: server`, `startCommand: node --max-old-space-size=128 src/server.js`).
-3. **Environment Variables** bölümüne Neon'dan aldığınız `DATABASE_URL` değerini yapıştırın.
-4. Deploy tamamlandığında Render size şu şekilde bir HTTPS adresi verir:
-   ```
-   https://dudu-bubu-balance-api.onrender.com
-   ```
-   Tarayıcıdan `/health` ucunu açarak `{"ok":true,"db":"postgresql"}` yanıtını doğrulayın.
+| Katman | Platform | Görevi | Canlı Adres / Detay | Plan |
+| :--- | :--- | :--- | :--- | :--- |
+| **Kaynak Kod & CI/CD** | **GitHub** | Kod barındırma ve otomatik tetikleme | `https://github.com/berkaydurur/dudu-bubu-balance` (`main`) | Ücretsiz |
+| **Frontend (Web & PWA)** | **Vercel** | Expo Web üretim paketi (`dist/`) | `https://dudu-bubu-balance.vercel.app/` | Ücretsiz (Hobby) |
+| **Backend API** | **Render** | Node.js HTTP API (`server/src/server.js`) | `https://dudu-bubu-balance-api.onrender.com` | Ücretsiz (Free) |
+| **Veritabanı** | **Neon** | PostgreSQL 16 (`neondb`, AWS Frankfurt `eu-central-1`) | Proje: `dudu-bubu-balance` | Ücretsiz (Free) |
 
 ---
 
-## 3. Adım: Web & Mobil PWA Yayını (Vercel)
+## 2. Sistem ve Veri Akışı
 
-1. [vercel.com](https://vercel.com) → **Add New Project** → aynı GitHub reposunu seçin.
-2. Kök dizindeki `vercel.json` otomatik olarak `npm run build:web` çalıştırıp `dist/` klasörünü yayınlar.
-3. **Environment Variables** bölümüne şu değişkeni ekleyin:
-   - **Name:** `EXPO_PUBLIC_API_URL`
-   - **Value:** `https://dudu-bubu-balance-api.onrender.com` *(2. adımda aldığınız adres, sonunda `/` olmadan)*
-4. **Deploy** butonuna basın. Size özel canlı link hazır:
-   ```
-   https://dudu-bubu-balance.vercel.app
-   ```
+```mermaid
+flowchart LR
+    U["Telefon (PWA) / Tarayici"] -->|"HTTPS"| V["Vercel\ndudu-bubu-balance.vercel.app"]
+    U -->|"fetch + x-pair-code"| R["Render API\ndudu-bubu-balance-api.onrender.com"]
+    R -->|"pg Pool (SSL, max: 5)"| N["Neon PostgreSQL 16\nAWS Frankfurt (eu-central-1)"]
+    G["GitHub (main)"] -->|"Auto Deploy (vercel.json)"| V
+    G -->|"Auto Deploy (render.yaml)"| R
+```
+
+### İstek ve Senkronizasyon Akışı
+1. **Uygulama Açılışı:** Kullanıcı `https://dudu-bubu-balance.vercel.app/` adresini açtığında tarayıcı `EXPO_PUBLIC_API_URL` üzerinden Render API'ye `GET /api/sync` isteği atar (`x-pair-code` header'ı ile, varsayılan `BUBU-7429`).
+2. **Çift İzolasyonu (Multi-Couple):** Render API, `x-pair-code` değerine göre Neon PostgreSQL'deki `couples` tablosundan ilgili çifti bulur (yeni bir kod girildiyse otomatik yeni kayıt açar) ve yalnızca o çifte ait `cards`, `transactions`, `savings_goals`, `goal_history`, `category_budgets` ve `settlements` verilerini döner.
+3. **Atomik İşlemler:**
+   - **Taksitli Harcama (`POST /api/transactions`):** Taksit sayısına göre gelecek aylara bölünmüş kayıtlar oluşturulur ve toplam tutar tek seferde bağlı kartın `current_debt` alanına eklenir.
+   - **Düzenleme / Silme (`PUT` / `DELETE /api/transactions/:id`):** İşlem güncellendiğinde veya silindiğinde bağlı kart borcu otomatik geri alınır/düzeltilir.
+   - **Kumbara Katkısı (`POST /api/goals/:id/contribute`):** `savings_goals`, `goal_history` ve `transactions` tabloları tek SQL transaction içinde güncellenir.
 
 ---
 
-## 4. Adım: Telefona Uygulama Gibi Kurma (PWA) & Paylaşma
+## 3. Ortam Değişkenleri
 
-- **iPhone (Safari):** Linki açın → Alt ortadaki **Paylaş** simgesine dokunun → **Ana Ekrana Ekle**'yi seçin.
-- **Android (Chrome):** Linki açın → Sağ üst menüden **Ana Ekrana Ekle / Uygulamayı Yükle**'yi seçin.
+### Frontend (Vercel)
+- `EXPO_PUBLIC_API_URL`: `https://dudu-bubu-balance-api.onrender.com`
+
+### Backend (Render)
+- `DATABASE_URL`: Neon PostgreSQL bağlantı adresi (`sslmode=require`)
+- `PORT`: `3001`
+
+---
+
+## 4. Telefona Uygulama Gibi Kurma (PWA) & Paylaşma
+
+- **iPhone (Safari):** `https://dudu-bubu-balance.vercel.app/` adresini açın → **Paylaş** → **Ana Ekrana Ekle**.
+- **Android (Chrome):** Linki açın → Sağ üst menü → **Ana Ekrana Ekle / Uygulamayı Yükle**.
 - **Arkadaş Çevresiyle Paylaşım:**
-  - Her çift sağ üstteki **Ayarlar** simgesine dokunup **Partner Kodunu Girin** alanından kendilerine özel bir kod (ör. `ALI-AYSE-26`) yazarak izole bir ortak bütçe alanı açabilir.
-  - Kimse birbirinin verisini görmez; aynı kodu giren iki telefon ise anlık olarak aynı veritabanını paylaşır.
+  - Sağ üstteki **Ayarlar** simgesinden **Partner Kodunu Girin** alanına özel bir kod (ör. `CAN-EDA-26`) yazılarak izole bir ortak bütçe açılabilir.
+  - Aynı kodu giren iki cihaz anlık olarak aynı veritabanını paylaşır.
+
+---
+
+## 5. Güncelleme ve Geliştirme Akışı
+
+### Yerel Geliştirme (Local)
+- **Local PostgreSQL:** `postgresql://localhost:5432/dudu_bubu_balance`
+- **Local API:** `cd server && npm start` (`http://localhost:3001`)
+- **Local Frontend:** `npm start` (`http://localhost:8081`)
+
+### Canlıyı Güncelleme (CI/CD)
+`main` dalına yapılan her push hem **Render API**'yi hem de **Vercel Web PWA**'yı otomatik olarak günceller:
+
+```bash
+git add .
+git commit -m "Yeni özellik veya düzeltme"
+git push origin main
+```
+
+> **Not (Render Free Plan):** 15 dakika boyunca trafik olmazsa Render servisi uyku moduna geçer; uzun aradan sonraki ilk istekte uyanması ~20–30 saniye sürebilir.
+
+---
+
+## 6. İleride Kendi Sunucunuza (Oracle VPS) Taşımak İsterseniz
+Sunucusuz kurulum yerine kendi Oracle Cloud Free VPS'inize geçmek isterseniz [`server/vps/setup-oracle-vps.md`](server/vps/setup-oracle-vps.md) ve [`server/vps/postgresql-lowmem.conf`](server/vps/postgresql-lowmem.conf) dosyalarından faydalanabilirsiniz.
