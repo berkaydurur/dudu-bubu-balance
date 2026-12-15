@@ -1,10 +1,11 @@
 import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Image } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors } from '../constants/theme';
 import { CoupleProfile } from '../types';
-import { PartnerAvatar } from './DuduBubuMascots';
 import { SparkleVectorIcon } from './CustomIcons';
+
+const CapaciousLogo = require('../../assets/images/capacious_logo.png');
 
 interface Props {
   profile: CoupleProfile;
@@ -25,17 +26,18 @@ export const CoupleHeader: React.FC<Props> = ({ profile, onOpenSync, onOpenOCR }
     <View style={styles.container}>
       <View style={styles.topRow}>
         <View style={styles.coupleAvatarsRow}>
-          <View style={styles.avatarsOverlap}>
-            <PartnerAvatar partner="dudu" size={38} />
-            <View style={styles.secondAvatarWrap}>
-              <PartnerAvatar partner="bubu" size={38} />
-            </View>
+          <View style={styles.logoFrame}>
+            <Image source={CapaciousLogo} style={styles.logoImage} resizeMode="cover" />
           </View>
 
           <View style={styles.coupleNamesCol}>
-            <Text style={styles.namesText}>
-              {name1} & {name2}
-            </Text>
+            <View style={styles.brandRow}>
+              <Text style={styles.brandText}>Capacious</Text>
+              <Text style={styles.brandDot}>•</Text>
+              <Text style={styles.namesText}>
+                {name1} & {name2}
+              </Text>
+            </View>
             <View style={styles.daysRow}>
               <SparkleVectorIcon size={11} color={Colors.couple.gold} />
               <Text style={styles.daysText}>Birlikte {diffDays}. gün</Text>
@@ -84,21 +86,41 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
   },
-  avatarsOverlap: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  logoFrame: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: Colors.border,
+    backgroundColor: Colors.background,
   },
-  secondAvatarWrap: {
-    marginLeft: -10,
+  logoImage: {
+    width: '100%',
+    height: '100%',
   },
   coupleNamesCol: {
-    marginLeft: 12,
+    marginLeft: 11,
+  },
+  brandRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  brandText: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: Colors.textPrimary,
+    letterSpacing: -0.3,
+  },
+  brandDot: {
+    fontSize: 12,
+    color: Colors.textMuted,
   },
   namesText: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: Colors.textPrimary,
-    letterSpacing: -0.2,
+    fontSize: 13,
+    fontWeight: '600',
+    color: Colors.textSecondary,
   },
   daysRow: {
     flexDirection: 'row',

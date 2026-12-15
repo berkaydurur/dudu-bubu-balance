@@ -1,7 +1,7 @@
 {
   "expo": {
-    "name": "Dudu & Bubu Balance",
-    "slug": "dudu-bubu-balance",
+    "name": "Capacious",
+    "slug": "capacious",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -10,7 +10,7 @@
     "splash": {
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
-      "backgroundColor": "#FFF8F6"
+      "backgroundColor": "#F7F6F2"
     },
     "ios": {
       "supportsTablet": true,
@@ -18,7 +18,7 @@
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#FFF8F6",
+        "backgroundColor": "#F7F6F2",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -27,8 +27,8 @@
     },
     "web": {
       "favicon": "./assets/favicon.png",
-      "name": "Dudu & Bubu Balance",
-      "shortName": "Dudu & Bubu",
+      "name": "Capacious",
+      "shortName": "Capacious",
       "themeColor": "#F7F6F2",
       "backgroundColor": "#F7F6F2",
       "display": "standalone",
