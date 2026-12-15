@@ -91,7 +91,7 @@ export const CoupleSyncModal: React.FC<Props> = ({
           {/* Mascot Hero */}
           <View style={[styles.mascotCard, Shadows.soft]}>
             <Image source={MascotImages.couple} style={styles.mascotImg} />
-            <Text style={styles.mascotTitle}>Dudu & Bubu Ortak Bütçe</Text>
+            <Text style={styles.mascotTitle}>Capacious Ortak Bütçe</Text>
             <Text style={styles.mascotSub}>
               İki ayrı cihazdan anlık ortak harcamaları, kart limitlerini ve birikimleri takip edin.
             </Text>

@@ -55,7 +55,7 @@ export const DuduBubuMascotBadge: React.FC<MascotMoodProps> = ({
         <View style={styles.topTagRow}>
           <View style={styles.labelPill}>
             <Ionicons name="sparkles-outline" size={11} color={Colors.dudu.primary} />
-            <Text style={styles.labelPillText}>Dudu & Bubu Özeti</Text>
+            <Text style={styles.labelPillText}>Capacious Özeti</Text>
           </View>
           {badgeText ? (
             <View style={styles.statusBadge}>
