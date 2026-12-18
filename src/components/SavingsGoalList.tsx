@@ -138,14 +138,18 @@ export const SavingsGoalList: React.FC<Props> = ({
 
 const styles = StyleSheet.create({
   container: {
-    marginTop: 24,
-    paddingHorizontal: 20,
+    marginTop: 22,
+    paddingHorizontal: 16,
+    width: '100%',
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   headerRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
     marginBottom: 12,
+    gap: 8,
   },
   titleBadgeRow: {
     flexDirection: 'row',

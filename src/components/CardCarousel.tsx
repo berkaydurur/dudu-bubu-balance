@@ -181,13 +181,16 @@ export const CardCarousel: React.FC<Props> = ({
 
 const styles = StyleSheet.create({
   container: {
-    marginTop: 22,
+    marginTop: 20,
+    width: '100%',
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   headerRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 20,
+    paddingHorizontal: 16,
     marginBottom: 12,
   },
   titleRow: {

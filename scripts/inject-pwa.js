@@ -41,7 +41,8 @@ const pwaTags = `
     *, *::before, *::after {
       box-sizing: border-box;
     }
-    body {
+    body,
+    #root {
       position: fixed;
       inset: 0;
       margin: 0;
