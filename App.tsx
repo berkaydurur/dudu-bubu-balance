@@ -591,7 +591,9 @@ const styles = StyleSheet.create({
   },
   safeArea: {
     flex: 1,
+    width: '100%',
     backgroundColor: Colors.card,
+    overflow: 'hidden',
   },
   errorBanner: {
     flexDirection: 'row',
@@ -611,15 +613,18 @@ const styles = StyleSheet.create({
   },
   contentContainer: {
     flex: 1,
+    width: '100%',
     backgroundColor: Colors.background,
+    overflow: 'hidden',
   },
   scroll: {
     paddingBottom: 90,
+    width: '100%',
   },
   quickActionsRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    paddingHorizontal: 20,
+    paddingHorizontal: 16,
     marginTop: 14,
     gap: 8,
   },

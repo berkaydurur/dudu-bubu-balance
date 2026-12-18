@@ -213,16 +213,20 @@ export const SummaryCard: React.FC<Props> = ({
           </View>
 
           <View style={styles.splitLabelsRow}>
-            <View style={styles.partnerTag}>
-              <DuduIcon size={16} />
-              <Text style={styles.partnerTagName}>Berkay (%{duduSharePercent})</Text>
-              <Text style={styles.partnerTagAmount}>{formatCurrency(summary.duduSpent)}</Text>
+            <View style={styles.partnerCol}>
+              <View style={styles.partnerTag}>
+                <DuduIcon size={16} />
+                <Text style={styles.partnerTagName} numberOfLines={1}>Berkay (%{duduSharePercent})</Text>
+              </View>
+              <Text style={styles.partnerTagAmount} numberOfLines={1}>{formatCurrency(summary.duduSpent)}</Text>
             </View>
 
-            <View style={styles.partnerTag}>
-              <BubuIcon size={16} />
-              <Text style={styles.partnerTagName}>Sultan (%{bubuSharePercent})</Text>
-              <Text style={styles.partnerTagAmount}>{formatCurrency(summary.bubuSpent)}</Text>
+            <View style={[styles.partnerCol, { alignItems: 'flex-end' }]}>
+              <View style={styles.partnerTag}>
+                <BubuIcon size={16} />
+                <Text style={styles.partnerTagName} numberOfLines={1}>Sultan (%{bubuSharePercent})</Text>
+              </View>
+              <Text style={styles.partnerTagAmount} numberOfLines={1}>{formatCurrency(summary.bubuSpent)}</Text>
             </View>
           </View>
         </View>
@@ -242,14 +246,18 @@ export const SummaryCard: React.FC<Props> = ({
 
 const styles = StyleSheet.create({
   wrapper: {
-    paddingHorizontal: 20,
+    paddingHorizontal: 16,
     paddingTop: 12,
+    width: '100%',
+    overflow: 'hidden',
   },
   periodBar: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     marginBottom: 10,
+    flexWrap: 'wrap',
+    gap: 8,
   },
   periodNav: {
     flexDirection: 'row',
@@ -292,9 +300,10 @@ const styles = StyleSheet.create({
   mainCard: {
     backgroundColor: Colors.card,
     borderRadius: 20,
-    padding: 20,
+    padding: 16,
     borderWidth: 1,
     borderColor: Colors.border,
+    overflow: 'hidden',
   },
   cardHeader: {
     flexDirection: 'row',
@@ -374,7 +383,7 @@ const styles = StyleSheet.create({
     width: 1,
     height: 28,
     backgroundColor: Colors.borderLight,
-    marginHorizontal: 10,
+    marginHorizontal: 6,
   },
   statHeaderRow: {
     flexDirection: 'row',
@@ -392,7 +401,7 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   statValue: {
-    fontSize: 13.5,
+    fontSize: 12.5,
     fontWeight: '700',
     color: Colors.textPrimary,
     marginTop: 4,
@@ -427,6 +436,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    flexWrap: 'wrap',
     marginBottom: 8,
     gap: 6,
   },
@@ -438,6 +448,7 @@ const styles = StyleSheet.create({
   settlementRight: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
     gap: 6,
   },
   partnerSplitDiff: {
@@ -475,6 +486,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     marginTop: 10,
+    gap: 8,
+  },
+  partnerCol: {
+    flex: 1,
+    minWidth: 0,
   },
   partnerTag: {
     flexDirection: 'row',
@@ -485,11 +501,13 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     fontWeight: '500',
     color: Colors.textSecondary,
+    flexShrink: 1,
   },
   partnerTagAmount: {
-    fontSize: 11.5,
+    fontSize: 12.5,
     fontWeight: '700',
     color: Colors.textPrimary,
+    marginTop: 2,
   },
   mascotBannerWrap: {
     marginTop: 12,

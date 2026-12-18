@@ -31,16 +31,14 @@ export const CoupleHeader: React.FC<Props> = ({ profile, onOpenSync, onOpenOCR }
           </View>
 
           <View style={styles.coupleNamesCol}>
-            <View style={styles.brandRow}>
-              <Text style={styles.brandText}>Capacious</Text>
-              <Text style={styles.brandDot}>•</Text>
-              <Text style={styles.namesText}>
+            <Text style={styles.brandText} numberOfLines={1}>Capacious</Text>
+            <View style={styles.daysRow}>
+              <Text style={styles.namesText} numberOfLines={1}>
                 {name1} & {name2}
               </Text>
-            </View>
-            <View style={styles.daysRow}>
-              <SparkleVectorIcon size={11} color={Colors.couple.gold} />
-              <Text style={styles.daysText}>Birlikte {diffDays}. gün</Text>
+              <Text style={styles.brandDot}>•</Text>
+              <SparkleVectorIcon size={10} color={Colors.couple.gold} />
+              <Text style={styles.daysText} numberOfLines={1}>{diffDays}. gün</Text>
             </View>
           </View>
         </View>
@@ -71,41 +69,44 @@ export const CoupleHeader: React.FC<Props> = ({ profile, onOpenSync, onOpenOCR }
 
 const styles = StyleSheet.create({
   container: {
-    paddingHorizontal: 20,
+    paddingHorizontal: 16,
     paddingVertical: 12,
     backgroundColor: Colors.card,
     borderBottomWidth: 1,
     borderBottomColor: Colors.border,
+    width: '100%',
+    overflow: 'hidden',
   },
   topRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
   },
   coupleAvatarsRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    flex: 1,
+    minWidth: 0,
   },
   logoFrame: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
+    width: 38,
+    height: 38,
+    borderRadius: 11,
     overflow: 'hidden',
     borderWidth: 1,
     borderColor: Colors.border,
     backgroundColor: Colors.background,
+    flexShrink: 0,
   },
   logoImage: {
     width: '100%',
     height: '100%',
   },
   coupleNamesCol: {
-    marginLeft: 11,
-  },
-  brandRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
+    marginLeft: 10,
+    flex: 1,
+    minWidth: 0,
   },
   brandText: {
     fontSize: 15,
@@ -114,40 +115,43 @@ const styles = StyleSheet.create({
     letterSpacing: -0.3,
   },
   brandDot: {
-    fontSize: 12,
+    fontSize: 11,
     color: Colors.textMuted,
   },
   namesText: {
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: '600',
     color: Colors.textSecondary,
+    flexShrink: 1,
   },
   daysRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    marginTop: 2,
+    marginTop: 1,
+    flexWrap: 'nowrap',
   },
   daysText: {
-    fontSize: 11.5,
+    fontSize: 11,
     fontWeight: '500',
     color: Colors.textSecondary,
   },
   actionButtons: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
+    flexShrink: 0,
   },
   ocrQuickBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: Colors.cardSubtle,
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
     paddingVertical: 7,
     borderRadius: 10,
     borderWidth: 1,
     borderColor: Colors.border,
-    gap: 5,
+    gap: 4,
   },
   ocrQuickBtnText: {
     color: Colors.textPrimary,
