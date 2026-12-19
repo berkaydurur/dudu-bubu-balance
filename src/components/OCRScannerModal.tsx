@@ -76,6 +76,7 @@ export const OCRScannerModal: React.FC<Props> = ({
   const [showRawInput, setShowRawInput] = useState<boolean>(false);
   const [isParsingPdf, setIsParsingPdf] = useState<boolean>(false);
   const [parseStatusText, setParseStatusText] = useState<string>('');
+  const [uploadedPages, setUploadedPages] = useState<{ id: string; name: string; text: string }[]>([]);
   const [fileFeedback, setFileFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [isImporting, setIsImporting] = useState<boolean>(false);
   const [syncCardDebt, setSyncCardDebt] = useState<boolean>(true);
@@ -166,7 +167,7 @@ export const OCRScannerModal: React.FC<Props> = ({
       setFileFeedback(null);
       setIsParsingPdf(true);
 
-      const extractedChunks: string[] = [];
+      const newlyExtracted: { id: string; name: string; text: string }[] = [];
       const failedNames: string[] = [];
 
       try {
@@ -195,7 +196,11 @@ export const OCRScannerModal: React.FC<Props> = ({
               text = new TextDecoder('utf-8').decode(buffer);
             }
             if (text.trim()) {
-              extractedChunks.push(text.trim());
+              newlyExtracted.push({
+                id: `pg-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+                name: file.name,
+                text: text.trim(),
+              });
             } else {
               failedNames.push(file.name);
             }
@@ -205,7 +210,11 @@ export const OCRScannerModal: React.FC<Props> = ({
           }
         }
 
-        const combinedText = extractedChunks.join('\n\n');
+        // Append newly uploaded pages to existing ones so users can add pages 1-by-1 OR all at once
+        const allPages = [...uploadedPages, ...newlyExtracted];
+        setUploadedPages(allPages);
+
+        const combinedText = allPages.map((p) => p.text).join('\n\n');
         setStatementText(combinedText);
         setShowRawInput(true);
 
@@ -217,12 +226,13 @@ export const OCRScannerModal: React.FC<Props> = ({
           return;
         }
 
-        const label = files.length === 1 ? files[0].name : `${files.length} dosya`;
+        const label =
+          allPages.length === 1 ? allPages[0].name : `${allPages.length} sayfa birleştirildi`;
         handleParseTextAutoRange(combinedText, label);
         if (failedNames.length > 0) {
           setFileFeedback({
             type: 'error',
-            text: `Kısmi okuma: ${failedNames.join(', ')} okunamadı; diğer ${extractedChunks.length} dosya ayrıştırıldı.`,
+            text: `Kısmi okuma: ${failedNames.join(', ')} okunamadı; ${newlyExtracted.length} yeni sayfa eklendi.`,
           });
         }
       } finally {
@@ -231,6 +241,23 @@ export const OCRScannerModal: React.FC<Props> = ({
       }
     };
     input.click();
+  };
+
+  const handleRemoveUploadedPage = (pageId: string) => {
+    const nextPages = uploadedPages.filter((p) => p.id !== pageId);
+    setUploadedPages(nextPages);
+    const combinedText = nextPages.map((p) => p.text).join('\n\n');
+    setStatementText(combinedText);
+    if (!combinedText) {
+      setParseResult(null);
+      setItems([]);
+      setFileFeedback(null);
+    } else {
+      handleParseTextAutoRange(
+        combinedText,
+        nextPages.length === 1 ? nextPages[0].name : `${nextPages.length} sayfa`
+      );
+    }
   };
 
   const handleAddRule = () => {
@@ -447,7 +474,11 @@ export const OCRScannerModal: React.FC<Props> = ({
               >
                 <Ionicons name="document-attach-outline" size={14} color={Colors.textPrimary} />
                 <Text style={styles.bankPillText} numberOfLines={1}>
-                  {isParsingPdf ? (parseStatusText || 'Okunuyor...') : 'Dosya / Resim (Çoklu)'}
+                  {isParsingPdf
+                    ? parseStatusText || 'Okunuyor...'
+                    : uploadedPages.length > 0
+                    ? `Sayfa Ekle (${uploadedPages.length})`
+                    : 'Dosya / Resim (Çoklu)'}
                 </Text>
               </TouchableOpacity>
               <TouchableOpacity
@@ -460,6 +491,48 @@ export const OCRScannerModal: React.FC<Props> = ({
                 </Text>
               </TouchableOpacity>
             </View>
+
+            {uploadedPages.length > 0 && (
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8, alignItems: 'center' }}>
+                {uploadedPages.map((pg, idx) => (
+                  <View
+                    key={pg.id}
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 5,
+                      backgroundColor: Colors.cardSubtle,
+                      borderWidth: 1,
+                      borderColor: Colors.border,
+                      borderRadius: 8,
+                      paddingHorizontal: 8,
+                      paddingVertical: 4,
+                      maxWidth: '100%',
+                    }}
+                  >
+                    <Text style={{ fontSize: 10.5, fontWeight: '600', color: Colors.textPrimary }} numberOfLines={1}>
+                      {idx + 1}. {pg.name}
+                    </Text>
+                    <TouchableOpacity onPress={() => handleRemoveUploadedPage(pg.id)}>
+                      <Ionicons name="close-circle" size={14} color={Colors.textMuted} />
+                    </TouchableOpacity>
+                  </View>
+                ))}
+                <TouchableOpacity
+                  onPress={() => {
+                    setUploadedPages([]);
+                    setStatementText('');
+                    setParseResult(null);
+                    setItems([]);
+                    setFileFeedback(null);
+                  }}
+                >
+                  <Text style={{ fontSize: 10.5, fontWeight: '600', color: Colors.expense, paddingHorizontal: 4 }}>
+                    Temizle
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            )}
 
             {fileFeedback && (
               <View

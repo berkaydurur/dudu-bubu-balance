@@ -140,6 +140,7 @@ export const categorizeDescription = (
     norm.includes('RESTORAN') ||
     norm.includes('CAFE') ||
     norm.includes('KAHVE') ||
+    norm.includes('CORBA') ||
     norm.includes('BURGER') ||
     norm.includes('PIZZA') ||
     norm.includes('TRATTORIA') ||
@@ -147,6 +148,7 @@ export const categorizeDescription = (
     norm.includes('PASTANE') ||
     norm.includes('FIRIN') ||
     norm.includes('UNLU MAMUL') ||
+    norm.includes('UBER EATS') ||
     norm.includes('GETIR YEMEK')
   ) {
     return { category: 'dining', isInterest: false };
@@ -166,6 +168,8 @@ export const categorizeDescription = (
     norm.includes('BERSHKA') ||
     norm.includes('GIYIM') ||
     norm.includes('AVM') ||
+    norm.includes('OZDILEK') ||
+    norm.includes('GRATIS') ||
     norm.includes('JAPON PAZARI')
   ) {
     return { category: 'shopping', isInterest: false };
@@ -354,6 +358,7 @@ export const parseRawStatementText = (
   let minimumDue = 0;
   const minMatch =
     rawText.match(/Asgari\s*[Öö]deme(?:\s*Tutar[ıi])?[:\s]*([0-9.,]+)/i) ||
+    rawText.match(/En\s*Az\s*[Öö]deme(?:\s*Tutar[ıi])?[:\s]*([0-9.,]+)/i) ||
     rawText.match(/Min\.?\s*[Öö]deme(?:\s*Tutar[ıi](?:n[ıi]z)?)?[:\s]*([0-9.,]+)/i);
   if (minMatch) {
     minimumDue = parseTurkishAmount(minMatch[1]);
@@ -379,17 +384,21 @@ export const parseRawStatementText = (
     'SON ODEME',
     'DONEM BORCU',
     'ASGARI ODEME',
+    'EN AZ ODEME',
     'ONCEKI DONEM',
     'ONCEKI BAKIYE',
     'KULLANILABILIR LIMIT',
+    'KULLANILABILIR KART LIMITI',
     'KART LIMITI',
     'MUSTERI LIMITI',
     'NAKIT AVANS LIMITI',
     'ODEME - TESEKKUR',
     'ODEMENIZ',
     'TESEKKUR EDER',
+    'TESEKKURLER',
     'EKKUR EDER',
     'TOPLAM BORC',
+    'GENEL TOPLAM',
     'EKSTRE SAYFASI',
   ];
 
@@ -402,13 +411,21 @@ export const parseRawStatementText = (
   let maxIsoDate = '';
 
   for (const line of lines) {
-    const trimmed = line.replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+    // Strip minor leading OCR artifacts (e.g. "| 31/10/2026" or "» 01/11/2026")
+    const trimmed = line
+      .replace(/\u00a0/g, ' ')
+      .replace(/^[^A-Za-z0-9ÇĞİÖŞÜçğıöşü]+/, '')
+      .replace(/\s+/g, ' ')
+      .trim();
     if (!trimmed || trimmed.length < 8) continue;
 
     const normLine = normalizeTurkish(trimmed);
     if (skipLineKeywords.some((kw) => normLine.includes(kw))) {
       continue;
     }
+
+    // Skip Akbank payment lines marked with "(-)" or Garanti "+" credits
+    if (/\(\s*-\s*\)\s*$/.test(trimmed)) continue;
 
     // Check undated interest/fee lines first (e.g. "DÖNEM FAİZİ 2.536,55", "KKDF + BSMV 761,07")
     const feeMatch = trimmed.match(undatedFeeRegex);
@@ -446,15 +463,26 @@ export const parseRawStatementText = (
     const rawDate = dateMatch[1];
     const rest = dateMatch[2].trim();
 
-    // Skip Garanti payment/credit lines ending with '+' (e.g. "17.415,00+")
-    if (/\+\s*$/.test(rest)) continue;
+    // Skip Garanti payment/credit lines ending with '+' or Akbank '(-)'
+    if (/\+\s*$/.test(rest) || /\(\s*-\s*\)/.test(rest)) continue;
 
     // Find all monetary amount tokens in the line
     const amountMatches = [...rest.matchAll(amountTokenRegex)];
     if (amountMatches.length === 0) continue;
 
-    // Pick the last substantial amount token (works when descriptions include installment/bonus columns)
-    const chosen = amountMatches[amountMatches.length - 1];
+    // Smart column picking:
+    // On Akbank statements, Chip-para (e.g. 0.30, 0.01, 0.10, 0.13) appears AFTER the real Borç Tutarı (e.g. 302.96, 70.00).
+    // If there are >= 2 amounts and the last amount is a small reward (< 5 TL) while an earlier amount is much larger, pick the earlier amount.
+    let chosen = amountMatches[amountMatches.length - 1];
+    if (amountMatches.length >= 2) {
+      const lastAmt = parseTurkishAmount(chosen[1]);
+      const prevMatch = amountMatches[amountMatches.length - 2];
+      const prevAmt = parseTurkishAmount(prevMatch[1]);
+      if (lastAmt > 0 && lastAmt <= 5 && prevAmt > lastAmt * 5) {
+        chosen = prevMatch;
+      }
+    }
+
     if (chosen[2] === '+') continue; // payment/credit
     const rawAmt = chosen[1];
     const amount = parseTurkishAmount(rawAmt);
