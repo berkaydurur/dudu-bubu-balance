@@ -8,11 +8,13 @@ import {
   TextInput,
   Modal,
   Alert,
+  ActivityIndicator,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors } from '../constants/theme';
 import { OverdraftAccount, PartnerId } from '../types';
 import { PartnerVectorIcon } from './CustomIcons';
+import { apiService } from '../services/apiService';
 
 interface Props {
   visible: boolean;
@@ -40,6 +42,24 @@ export const AddOverdraftModal: React.FC<Props> = ({
   const [usedAmount, setUsedAmount] = useState('');
   const [interestRate, setInterestRate] = useState('5.00');
   const [note, setNote] = useState('');
+  const [ratesLoading, setRatesLoading] = useState(false);
+  const [ratesNote, setRatesNote] = useState<string | null>(null);
+
+  const handleFetchRates = async () => {
+    setRatesLoading(true);
+    setRatesNote(null);
+    try {
+      const data = await apiService.getInterestRates();
+      setInterestRate(data.cashAdvance.contractual.toFixed(2));
+      setRatesNote(
+        `${data.source === 'tcmb' ? 'TCMB' : 'Son bilinen'} KMH tavanı (${data.effectiveDate}) · Düzenlenebilir`
+      );
+    } catch {
+      setRatesNote('Oran alınamadı, elle girebilirsiniz.');
+    } finally {
+      setRatesLoading(false);
+    }
+  };
 
   useEffect(() => {
     if (visible && editingAccount) {
@@ -211,15 +231,31 @@ export const AddOverdraftModal: React.FC<Props> = ({
           </View>
 
           <View style={styles.fieldBox}>
-            <Text style={styles.fieldLabel}>Aylık Akdi Faiz Oranı (%)</Text>
+            <View style={styles.rateLabelRow}>
+              <Text style={styles.fieldLabel}>Aylık Akdi Faiz Oranı (%)</Text>
+              <TouchableOpacity
+                style={styles.fetchRateBtn}
+                onPress={handleFetchRates}
+                disabled={ratesLoading}
+                activeOpacity={0.7}
+              >
+                {ratesLoading ? (
+                  <ActivityIndicator size="small" color={Colors.textPrimary} />
+                ) : (
+                  <Ionicons name="refresh-outline" size={13} color={Colors.textPrimary} />
+                )}
+                <Text style={styles.fetchRateBtnText}>Güncel Oranı Getir</Text>
+              </TouchableOpacity>
+            </View>
             <TextInput
               style={styles.textInput}
               value={interestRate}
               onChangeText={setInterestRate}
-              placeholder="Örn: 5.00"
+              placeholder="Örn: 4.08"
               keyboardType="decimal-pad"
               placeholderTextColor={Colors.textMuted}
             />
+            {ratesNote && <Text style={styles.rateHintText}>{ratesNote}</Text>}
             {previewUsed > 0 && (
               <View style={styles.interestHintBox}>
                 <Ionicons name="alert-circle-outline" size={14} color={Colors.interest} />
@@ -386,6 +422,33 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 8,
     width: '100%',
+  },
+  rateLabelRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  fetchRateBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 8,
+    backgroundColor: Colors.card,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  fetchRateBtnText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+  },
+  rateHintText: {
+    fontSize: 10.5,
+    color: Colors.textSecondary,
   },
   interestHintBox: {
     flexDirection: 'row',

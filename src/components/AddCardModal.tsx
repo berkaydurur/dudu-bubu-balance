@@ -8,11 +8,13 @@ import {
   TextInput,
   Modal,
   Alert,
+  ActivityIndicator,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors } from '../constants/theme';
 import { BankType, CardItem, PartnerId } from '../types';
 import { BankVectorIcon, PartnerVectorIcon } from './CustomIcons';
+import { apiService, TcmbRates } from '../services/apiService';
 
 interface Props {
   visible: boolean;
@@ -30,6 +32,33 @@ export const AddCardModal: React.FC<Props> = ({ visible, onClose, onAddCard }) =
   const [statementDay, setStatementDay] = useState('15');
   const [dueDay, setDueDay] = useState('25');
   const [interestRate, setInterestRate] = useState('4.25');
+  const [ratesLoading, setRatesLoading] = useState(false);
+  const [ratesData, setRatesData] = useState<TcmbRates | null>(null);
+  const [ratesNote, setRatesNote] = useState<string | null>(null);
+
+  const handleFetchRates = async () => {
+    setRatesLoading(true);
+    setRatesNote(null);
+    try {
+      const data = await apiService.getInterestRates();
+      setRatesData(data);
+      const numDebt = parseFloat((debt || '0').replace(/,/g, '.')) || 0;
+      const tier =
+        numDebt > 180000
+          ? data.tiers.high
+          : numDebt >= 30000
+          ? data.tiers.mid
+          : data.tiers.low;
+      setInterestRate(tier.contractual.toFixed(2));
+      setRatesNote(
+        `${data.source === 'tcmb' ? 'TCMB' : 'Son bilinen'} (${data.effectiveDate}) · ${tier.label} · Düzenlenebilir`
+      );
+    } catch {
+      setRatesNote('Oran alınamadı, elle girebilirsiniz.');
+    } finally {
+      setRatesLoading(false);
+    }
+  };
 
   const banksList: { key: BankType; name: string; color: string; accent: string }[] = [
     { key: 'garanti', name: 'Garanti BBVA', color: '#065F46', accent: '#059669' },
@@ -225,15 +254,64 @@ export const AddCardModal: React.FC<Props> = ({ visible, onClose, onAddCard }) =
 
           {/* Monthly Interest Rate */}
           <View style={styles.fieldBox}>
-            <Text style={styles.fieldLabel}>Aylık Akdi Faiz Oranı (%)</Text>
+            <View style={styles.rateLabelRow}>
+              <Text style={styles.fieldLabel}>Aylık Akdi Faiz Oranı (%)</Text>
+              <TouchableOpacity
+                style={styles.fetchRateBtn}
+                onPress={handleFetchRates}
+                disabled={ratesLoading}
+                activeOpacity={0.7}
+              >
+                {ratesLoading ? (
+                  <ActivityIndicator size="small" color={Colors.textPrimary} />
+                ) : (
+                  <Ionicons name="refresh-outline" size={13} color={Colors.textPrimary} />
+                )}
+                <Text style={styles.fetchRateBtnText}>Güncel Oranı Getir</Text>
+              </TouchableOpacity>
+            </View>
             <TextInput
               style={styles.textInput}
               value={interestRate}
               onChangeText={setInterestRate}
-              placeholder="Örn: 4.25"
+              placeholder="Örn: 3.58"
               keyboardType="decimal-pad"
               placeholderTextColor={Colors.textMuted}
             />
+            {ratesData && (
+              <View style={styles.ratePillsRow}>
+                {[
+                  { key: 'low', label: `Alt: %${ratesData.tiers.low.contractual.toFixed(2)}`, value: ratesData.tiers.low.contractual, desc: ratesData.tiers.low.label },
+                  { key: 'mid', label: `Orta: %${ratesData.tiers.mid.contractual.toFixed(2)}`, value: ratesData.tiers.mid.contractual, desc: ratesData.tiers.mid.label },
+                  { key: 'high', label: `Üst: %${ratesData.tiers.high.contractual.toFixed(2)}`, value: ratesData.tiers.high.contractual, desc: ratesData.tiers.high.label },
+                  { key: 'cash', label: `Nakit: %${ratesData.cashAdvance.contractual.toFixed(2)}`, value: ratesData.cashAdvance.contractual, desc: 'Nakit Avans' },
+                ].map((opt) => (
+                  <TouchableOpacity
+                    key={opt.key}
+                    style={[
+                      styles.ratePill,
+                      interestRate === opt.value.toFixed(2) && styles.ratePillActive,
+                    ]}
+                    onPress={() => {
+                      setInterestRate(opt.value.toFixed(2));
+                      setRatesNote(
+                        `${ratesData.source === 'tcmb' ? 'TCMB' : 'Son bilinen'} (${ratesData.effectiveDate}) · ${opt.desc} · Düzenlenebilir`
+                      );
+                    }}
+                  >
+                    <Text
+                      style={[
+                        styles.ratePillText,
+                        interestRate === opt.value.toFixed(2) && styles.ratePillTextActive,
+                      ]}
+                    >
+                      {opt.label}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            )}
+            {ratesNote && <Text style={styles.rateHintText}>{ratesNote}</Text>}
           </View>
         </ScrollView>
 
@@ -362,6 +440,59 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 8,
     width: '100%',
+  },
+  rateLabelRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  fetchRateBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 8,
+    backgroundColor: Colors.card,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  fetchRateBtnText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+  },
+  ratePillsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 2,
+  },
+  ratePill: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 7,
+    backgroundColor: Colors.card,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  ratePillActive: {
+    backgroundColor: Colors.textPrimary,
+    borderColor: Colors.textPrimary,
+  },
+  ratePillText: {
+    fontSize: 10.5,
+    fontWeight: '600',
+    color: Colors.textSecondary,
+  },
+  ratePillTextActive: {
+    color: '#FFFFFF',
+  },
+  rateHintText: {
+    fontSize: 10.5,
+    color: Colors.textSecondary,
   },
   bottomBar: {
     position: 'absolute',

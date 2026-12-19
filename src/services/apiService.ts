@@ -17,6 +17,28 @@ const API_BASE_URL =
 
 const PAIR_CODE_STORAGE_KEY = 'dudu_bubu_pair_code';
 
+export interface RateTier {
+  label: string;
+  contractual: number;
+  late: number;
+}
+
+export interface TcmbRates {
+  source: 'tcmb' | 'fallback';
+  effectiveDate: string;
+  fetchedAt: string | null;
+  referenceRate: number;
+  tiers: {
+    low: RateTier;
+    mid: RateTier;
+    high: RateTier;
+  };
+  cashAdvance: { contractual: number; late: number };
+  fx: { contractual: number; late: number };
+  cached?: boolean;
+  stale?: boolean;
+}
+
 export interface SyncPayload {
   profile: CoupleProfile;
   cards: CardItem[];
@@ -211,6 +233,11 @@ class ApiService {
     await this.request('/api/couple/reset', {
       method: 'DELETE',
     });
+  }
+
+  async getInterestRates(refresh = false): Promise<TcmbRates> {
+    const query = refresh ? '?refresh=1' : '';
+    return this.request<TcmbRates>(`/api/rates${query}`);
   }
 }
 

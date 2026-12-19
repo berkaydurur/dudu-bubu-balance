@@ -1,5 +1,6 @@
 import http from 'node:http';
 import { pool, initDatabase, withTransaction } from './db.js';
+import { getTcmbInterestRates } from './ratesService.js';
 
 const PORT = Number(process.env.PORT || 3001);
 const DEFAULT_PAIR_CODE = 'BUBU-7429';
@@ -328,6 +329,12 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && pathname === '/health') {
       await pool.query('SELECT 1');
       return sendJson(res, 200, { ok: true, db: 'postgresql' });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/rates') {
+      const forceRefresh = url.searchParams.get('refresh') === '1';
+      const rates = await getTcmbInterestRates({ forceRefresh });
+      return sendJson(res, 200, rates);
     }
 
     const couple = await getOrCreateCouple(pairCode);

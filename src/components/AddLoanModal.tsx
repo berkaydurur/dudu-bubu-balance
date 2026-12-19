@@ -8,11 +8,13 @@ import {
   TextInput,
   Modal,
   Alert,
+  ActivityIndicator,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors } from '../constants/theme';
 import { LoanItem, LoanType, PartnerId } from '../types';
 import { PartnerVectorIcon } from './CustomIcons';
+import { apiService } from '../services/apiService';
 
 interface Props {
   visible: boolean;
@@ -51,6 +53,24 @@ export const AddLoanModal: React.FC<Props> = ({
   const [interestRate, setInterestRate] = useState('3.50');
   const [dueDay, setDueDay] = useState('15');
   const [note, setNote] = useState('');
+  const [ratesLoading, setRatesLoading] = useState(false);
+  const [ratesNote, setRatesNote] = useState<string | null>(null);
+
+  const handleFetchRates = async () => {
+    setRatesLoading(true);
+    setRatesNote(null);
+    try {
+      const data = await apiService.getInterestRates();
+      setInterestRate(data.referenceRate.toFixed(2));
+      setRatesNote(
+        `${data.source === 'tcmb' ? 'TCMB' : 'Son bilinen'} referans oran (${data.effectiveDate}) · Düzenlenebilir`
+      );
+    } catch {
+      setRatesNote('Oran alınamadı, elle girebilirsiniz.');
+    } finally {
+      setRatesLoading(false);
+    }
+  };
 
   useEffect(() => {
     if (visible && editingLoan) {
@@ -278,12 +298,27 @@ export const AddLoanModal: React.FC<Props> = ({
 
           <View style={styles.rowTwo}>
             <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={styles.fieldLabel}>Aylık Faiz (%)</Text>
+              <View style={styles.rateLabelRow}>
+                <Text style={styles.fieldLabel}>Aylık Faiz (%)</Text>
+                <TouchableOpacity
+                  style={styles.fetchRateBtn}
+                  onPress={handleFetchRates}
+                  disabled={ratesLoading}
+                  activeOpacity={0.7}
+                >
+                  {ratesLoading ? (
+                    <ActivityIndicator size="small" color={Colors.textPrimary} />
+                  ) : (
+                    <Ionicons name="refresh-outline" size={12} color={Colors.textPrimary} />
+                  )}
+                  <Text style={styles.fetchRateBtnText}>TCMB</Text>
+                </TouchableOpacity>
+              </View>
               <TextInput
                 style={[styles.textInput, { marginTop: 4 }]}
                 value={interestRate}
                 onChangeText={setInterestRate}
-                placeholder="3.50"
+                placeholder="2.94"
                 keyboardType="decimal-pad"
                 placeholderTextColor={Colors.textMuted}
               />
@@ -301,6 +336,7 @@ export const AddLoanModal: React.FC<Props> = ({
               />
             </View>
           </View>
+          {ratesNote && <Text style={styles.rateHintText}>{ratesNote}</Text>}
 
           <View style={styles.fieldBox}>
             <Text style={styles.fieldLabel}>Not (Opsiyonel)</Text>
@@ -453,6 +489,33 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 8,
     width: '100%',
+  },
+  rateLabelRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 4,
+  },
+  fetchRateBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 7,
+    backgroundColor: Colors.card,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  fetchRateBtnText: {
+    fontSize: 10.5,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+  },
+  rateHintText: {
+    fontSize: 10.5,
+    color: Colors.textSecondary,
+    marginTop: -6,
   },
   bottomBar: {
     position: 'absolute',
