@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   StyleSheet,
   View,
@@ -9,6 +9,8 @@ import {
   TouchableOpacity,
   Alert,
   ActivityIndicator,
+  Platform,
+  BackHandler,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors } from './src/constants/theme';
@@ -89,6 +91,7 @@ export default function App() {
   const [periodMode, setPeriodMode] = useState<PeriodMode>('calendar');
 
   const [activeTab, setActiveTab] = useState<'home' | 'cards' | 'savings' | 'analytics'>('home');
+  const tabHistoryRef = useRef<Array<'home' | 'cards' | 'savings' | 'analytics'>>(['home']);
 
   const [isOCRVisible, setIsOCRVisible] = useState(false);
   const [isAddTxVisible, setIsAddTxVisible] = useState(false);
@@ -101,6 +104,118 @@ export default function App() {
   const [preselectedCardForOCR, setPreselectedCardForOCR] = useState<CardItem | null>(null);
   const [isOverdraftModalVisible, setIsOverdraftModalVisible] = useState(false);
   const [editingOverdraft, setEditingOverdraft] = useState<OverdraftAccount | null>(null);
+
+  const navigateToTab = useCallback((nextTab: 'home' | 'cards' | 'savings' | 'analytics') => {
+    const stack = tabHistoryRef.current;
+    if (stack[stack.length - 1] === nextTab) return;
+    tabHistoryRef.current = [...stack, nextTab];
+    setActiveTab(nextTab);
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.history) {
+      window.history.pushState({ capaciousTab: nextTab }, '');
+    }
+  }, []);
+
+  const anyModalOpen =
+    isOCRVisible ||
+    isAddTxVisible ||
+    isAddCardVisible ||
+    isSyncVisible ||
+    isDepositVisible ||
+    isNewGoalVisible ||
+    isOverdraftModalVisible;
+
+  const prevAnyModalOpenRef = useRef(false);
+  useEffect(() => {
+    if (anyModalOpen && !prevAnyModalOpenRef.current) {
+      if (Platform.OS === 'web' && typeof window !== 'undefined' && window.history) {
+        window.history.pushState({ capaciousModal: true }, '');
+      }
+    }
+    prevAnyModalOpenRef.current = anyModalOpen;
+  }, [anyModalOpen]);
+
+  const handleGoBack = useCallback((): boolean => {
+    // 1. Close topmost open modal first
+    if (isOCRVisible) {
+      setIsOCRVisible(false);
+      setPreselectedCardForOCR(null);
+      return true;
+    }
+    if (isAddTxVisible) {
+      setIsAddTxVisible(false);
+      setEditingTx(null);
+      return true;
+    }
+    if (isOverdraftModalVisible) {
+      setIsOverdraftModalVisible(false);
+      setEditingOverdraft(null);
+      return true;
+    }
+    if (isAddCardVisible) {
+      setIsAddCardVisible(false);
+      return true;
+    }
+    if (isDepositVisible) {
+      setIsDepositVisible(false);
+      setSelectedGoalForDeposit(null);
+      return true;
+    }
+    if (isNewGoalVisible) {
+      setIsNewGoalVisible(false);
+      return true;
+    }
+    if (isSyncVisible) {
+      setIsSyncVisible(false);
+      return true;
+    }
+
+    // 2. Pop previous tab from navigation tree
+    if (tabHistoryRef.current.length > 1) {
+      const nextStack = tabHistoryRef.current.slice(0, -1);
+      tabHistoryRef.current = nextStack;
+      setActiveTab(nextStack[nextStack.length - 1]);
+      return true;
+    }
+
+    // 3. Already at root ('home'): keep app open instead of abruptly closing
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.history) {
+      window.history.pushState({ capaciousRoot: true }, '');
+      return true;
+    }
+    return false;
+  }, [
+    isOCRVisible,
+    isAddTxVisible,
+    isOverdraftModalVisible,
+    isAddCardVisible,
+    isDepositVisible,
+    isNewGoalVisible,
+    isSyncVisible,
+  ]);
+
+  const handleGoBackRef = useRef(handleGoBack);
+  useEffect(() => {
+    handleGoBackRef.current = handleGoBack;
+  }, [handleGoBack]);
+
+  useEffect(() => {
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.history) {
+      // Seed initial history sentinel so first back swipe stays inside the PWA
+      window.history.replaceState({ capaciousRoot: true }, '');
+      window.history.pushState({ capaciousRoot: true }, '');
+
+      const onPopState = () => {
+        handleGoBackRef.current();
+      };
+      window.addEventListener('popstate', onPopState);
+      return () => window.removeEventListener('popstate', onPopState);
+    }
+
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      return handleGoBackRef.current();
+    });
+    return () => subscription.remove();
+  }, []);
 
   const loadFromPostgres = useCallback(async (pairCodeOverride?: string) => {
     try {
@@ -362,8 +477,8 @@ export default function App() {
                 setPeriodMode((m) => (m === 'calendar' ? 'salary' : 'calendar'))
               }
               onSettleDebt={handleSettleDebt}
-              onOpenAnalytics={() => setActiveTab('analytics')}
-              onOpenSavings={() => setActiveTab('savings')}
+              onOpenAnalytics={() => navigateToTab('analytics')}
+              onOpenSavings={() => navigateToTab('savings')}
             />
 
             <View style={styles.quickActionsRow}>
@@ -438,7 +553,7 @@ export default function App() {
             <TouchableOpacity
               style={styles.forecastBanner}
               activeOpacity={0.8}
-              onPress={() => setActiveTab('analytics')}
+              onPress={() => navigateToTab('analytics')}
             >
               <View style={styles.forecastBannerIcon}>
                 <Ionicons name="trending-up-outline" size={18} color={Colors.textPrimary} />
@@ -571,7 +686,7 @@ export default function App() {
             categoryBudgets={categoryBudgets}
             settlements={settlements}
             onUpsertCategoryBudget={handleUpsertCategoryBudget}
-            onClose={() => setActiveTab('home')}
+            onClose={() => handleGoBack()}
           />
         )}
       </View>
@@ -588,7 +703,7 @@ export default function App() {
             <TouchableOpacity
               key={tab.key}
               style={styles.tabItem}
-              onPress={() => setActiveTab(tab.key as any)}
+              onPress={() => navigateToTab(tab.key as any)}
               activeOpacity={0.7}
             >
               <Ionicons
