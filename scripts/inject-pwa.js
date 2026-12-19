@@ -40,6 +40,7 @@ const pwaTags = `
     }
     *, *::before, *::after {
       box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
     }
     body,
     #root {

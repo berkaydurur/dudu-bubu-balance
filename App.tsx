@@ -11,6 +11,8 @@ import {
   ActivityIndicator,
   Platform,
   BackHandler,
+  Animated,
+  Easing,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors } from './src/constants/theme';
@@ -92,6 +94,52 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState<'home' | 'cards' | 'savings' | 'analytics'>('home');
   const tabHistoryRef = useRef<Array<'home' | 'cards' | 'savings' | 'analytics'>>(['home']);
+
+  // Smooth directional tab transitions
+  const TAB_ORDER: Record<'home' | 'cards' | 'savings' | 'analytics', number> = {
+    home: 0,
+    cards: 1,
+    savings: 2,
+    analytics: 3,
+  };
+  const prevTabRef = useRef<'home' | 'cards' | 'savings' | 'analytics'>('home');
+  const screenOpacity = useRef(new Animated.Value(1)).current;
+  const screenTranslateX = useRef(new Animated.Value(0)).current;
+  const tabIndicatorAnim = useRef(new Animated.Value(0)).current;
+  const [tabBarWidth, setTabBarWidth] = useState<number>(0);
+
+  useEffect(() => {
+    const prevIdx = TAB_ORDER[prevTabRef.current];
+    const nextIdx = TAB_ORDER[activeTab];
+    const direction = nextIdx >= prevIdx ? 1 : -1;
+    prevTabRef.current = activeTab;
+
+    const useNative = Platform.OS !== 'web';
+    screenOpacity.setValue(0);
+    screenTranslateX.setValue(direction * 18);
+
+    Animated.parallel([
+      Animated.timing(screenOpacity, {
+        toValue: 1,
+        duration: 240,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: useNative,
+      }),
+      Animated.timing(screenTranslateX, {
+        toValue: 0,
+        duration: 260,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: useNative,
+      }),
+      Animated.spring(tabIndicatorAnim, {
+        toValue: nextIdx,
+        damping: 20,
+        stiffness: 220,
+        mass: 0.7,
+        useNativeDriver: useNative,
+      }),
+    ]).start();
+  }, [activeTab]);
 
   const [isOCRVisible, setIsOCRVisible] = useState(false);
   const [isAddTxVisible, setIsAddTxVisible] = useState(false);
@@ -462,7 +510,15 @@ export default function App() {
         </TouchableOpacity>
       )}
 
-      <View style={styles.contentContainer}>
+      <Animated.View
+        style={[
+          styles.contentContainer,
+          {
+            opacity: screenOpacity,
+            transform: [{ translateX: screenTranslateX }],
+          },
+        ]}
+      >
         {activeTab === 'home' && (
           <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
             <SummaryCard
@@ -689,9 +745,35 @@ export default function App() {
             onClose={() => handleGoBack()}
           />
         )}
-      </View>
+      </Animated.View>
 
-      <View style={styles.bottomTabBar}>
+      <View
+        style={styles.bottomTabBar}
+        onLayout={(e) => setTabBarWidth(e.nativeEvent.layout.width)}
+      >
+        {tabBarWidth > 0 && (
+          <Animated.View
+            style={[
+              styles.activeTabIndicator,
+              {
+                width: (tabBarWidth - 24) / 4,
+                transform: [
+                  {
+                    translateX: tabIndicatorAnim.interpolate({
+                      inputRange: [0, 1, 2, 3],
+                      outputRange: [
+                        0,
+                        (tabBarWidth - 24) / 4,
+                        ((tabBarWidth - 24) / 4) * 2,
+                        ((tabBarWidth - 24) / 4) * 3,
+                      ],
+                    }),
+                  },
+                ],
+              },
+            ]}
+          />
+        )}
         {[
           { key: 'home', label: 'Özet', icon: 'grid-outline', activeIcon: 'grid' },
           { key: 'cards', label: 'Kartlar', icon: 'card-outline', activeIcon: 'card' },
@@ -881,6 +963,15 @@ const styles = StyleSheet.create({
   tabLabelActive: {
     color: Colors.textPrimary,
     fontWeight: '700',
+  },
+  activeTabIndicator: {
+    position: 'absolute',
+    top: 0,
+    left: 12,
+    height: 2.5,
+    backgroundColor: Colors.textPrimary,
+    borderBottomLeftRadius: 2,
+    borderBottomRightRadius: 2,
   },
   forecastBanner: {
     flexDirection: 'row',
