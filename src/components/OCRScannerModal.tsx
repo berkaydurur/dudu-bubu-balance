@@ -31,6 +31,7 @@ import {
   saveCustomCategoryRules,
 } from '../services/ocrService';
 import { CATEGORY_META, formatCurrency } from '../services/budgetService';
+import { extractTextFromPdfBuffer } from '../services/pdfExtractor';
 import { MascotImages } from './DuduBubuMascots';
 import { BankVectorIcon, PartnerVectorIcon } from './CustomIcons';
 
@@ -71,6 +72,7 @@ export const OCRScannerModal: React.FC<Props> = ({
   const [items, setItems] = useState<ParsedStatementItem[]>(sampleBankStatements.garanti.items);
   const [selectedCardId, setSelectedCardId] = useState<string>(preselectedCard?.id || cards[0]?.id || '');
   const [showRawInput, setShowRawInput] = useState<boolean>(false);
+  const [isParsingPdf, setIsParsingPdf] = useState<boolean>(false);
 
   // Category & custom keyword rules state
   const [editingItemCategoryId, setEditingItemCategoryId] = useState<string | null>(null);
@@ -120,6 +122,27 @@ export const OCRScannerModal: React.FC<Props> = ({
     setItems(res.items.map((i) => ({ ...i, selected: true })));
   };
 
+  const handleParseTextAutoRange = (text: string, sourceLabel?: string) => {
+    // Parse WITHOUT date filter first so real PDF transactions from any month are never hidden
+    const res = parseRawStatementText(text, undefined, customRules);
+    setParseResult(res);
+    setStartDate(res.startDate);
+    setEndDate(res.endDate);
+    setItems(res.items.map((i) => ({ ...i, selected: true })));
+    if (res.items.length === 0) {
+      setShowRawInput(true);
+      Alert.alert(
+        'Satır Bulunamadı',
+        `${sourceLabel || 'Metin'} okundu ancak tarih + tutar içeren harcama satırı eşleşmedi. "Metin Yapıştır" alanından çıkarılan metni kontrol edebilirsiniz.`
+      );
+    } else if (sourceLabel) {
+      Alert.alert(
+        'Dosya Okundu',
+        `${sourceLabel} içerisinden ${res.items.length} işlem ayrıştırıldı (${res.startDate} – ${res.endDate}).`
+      );
+    }
+  };
+
   const handleUploadFile = () => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') {
       setShowRawInput(true);
@@ -133,23 +156,27 @@ export const OCRScannerModal: React.FC<Props> = ({
     input.onchange = async (e: any) => {
       const file = e.target?.files?.[0];
       if (!file) return;
+      setIsParsingPdf(true);
       try {
         const buffer = await file.arrayBuffer();
-        let text = new TextDecoder('utf-8').decode(buffer);
+        let text = '';
         if (file.name.toLowerCase().endsWith('.pdf')) {
-          const matches = text.match(/\(([^()]{3,})\)/g);
-          if (matches && matches.length > 0) {
-            text = matches.map((m) => m.slice(1, -1)).join('\n');
-          }
+          text = await extractTextFromPdfBuffer(buffer);
+        } else {
+          text = new TextDecoder('utf-8').decode(buffer);
         }
         setStatementText(text);
         setShowRawInput(true);
-        const res = parseRawStatementText(text, { startDate, endDate }, customRules);
-        setParseResult(res);
-        setItems(res.items.map((i) => ({ ...i, selected: true })));
-        Alert.alert('Dosya Okundu', `${file.name} içerisinden ${res.items.length} kalem ayrıştırıldı.`);
-      } catch {
-        Alert.alert('Hata', 'Dosya okunamadı. Metni kopyalayıp yapıştırmayı deneyin.');
+        handleParseTextAutoRange(text, file.name);
+      } catch (err) {
+        console.error('PDF extract error:', err);
+        setShowRawInput(true);
+        Alert.alert(
+          'PDF Okunamadı',
+          'Bu PDF şifreli veya taranmış görsel (resim) olabilir. Metni kopyalayıp aşağıdaki alana yapıştırabilirsiniz.'
+        );
+      } finally {
+        setIsParsingPdf(false);
       }
     };
     input.click();
@@ -319,11 +346,14 @@ export const OCRScannerModal: React.FC<Props> = ({
 
             <View style={styles.uploadRow}>
               <TouchableOpacity
-                style={[styles.bankPill, { flex: 1, justifyContent: 'center' }]}
+                style={[styles.bankPill, { flex: 1, justifyContent: 'center', opacity: isParsingPdf ? 0.6 : 1 }]}
                 onPress={handleUploadFile}
+                disabled={isParsingPdf}
               >
                 <Ionicons name="document-attach-outline" size={14} color={Colors.textPrimary} />
-                <Text style={styles.bankPillText} numberOfLines={1}>Dosya Yükle</Text>
+                <Text style={styles.bankPillText} numberOfLines={1}>
+                  {isParsingPdf ? 'PDF Okunuyor...' : 'Dosya Yükle'}
+                </Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.bankPill, { flex: 1, justifyContent: 'center' }]}
@@ -346,8 +376,11 @@ export const OCRScannerModal: React.FC<Props> = ({
                   placeholder="Banka ekstrenizden kopyaladığınız satırları buraya yapıştırın..."
                   placeholderTextColor={Colors.textMuted}
                 />
-                <TouchableOpacity style={styles.applyRawBtn} onPress={handleApplyFilter}>
-                  <Text style={styles.applyRawBtnText}>Metni Ayrıştır & Tarihe Göre Süz</Text>
+                <TouchableOpacity
+                  style={styles.applyRawBtn}
+                  onPress={() => handleParseTextAutoRange(statementText)}
+                >
+                  <Text style={styles.applyRawBtnText}>Metni Ayrıştır (Tüm Tarihler)</Text>
                 </TouchableOpacity>
               </View>
             )}

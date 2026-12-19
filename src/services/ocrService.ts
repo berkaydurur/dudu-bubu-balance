@@ -226,26 +226,70 @@ export const categorizeDescription = (
   return { category: 'other', isInterest: false };
 };
 
-// Converts date formats like 15.10.2026 or 15/10/2026 to YYYY-MM-DD
+const TR_MONTH_MAP: Record<string, string> = {
+  OCA: '01', OCAK: '01',
+  SUB: '02', SUBAT: '02',
+  MAR: '03', MART: '03',
+  NIS: '04', NISAN: '04',
+  MAY: '05', MAYIS: '05',
+  HAZ: '06', HAZIRAN: '06',
+  TEM: '07', TEMMUZ: '07',
+  AGU: '08', AGUSTOS: '08',
+  EYL: '09', EYLUL: '09',
+  EKI: '10', EKIM: '10',
+  KAS: '11', KASIM: '11',
+  ARA: '12', ARALIK: '12',
+};
+
+// Converts date formats like 15.10.2026, 15/10/26, 15-10-2026, or "15 Ara 2026" to YYYY-MM-DD
 export const parseTurkishDateToISO = (dateStr: string): string => {
-  const parts = dateStr.replace(/\//g, '.').split('.');
-  if (parts.length === 3) {
-    const day = parts[0].padStart(2, '0');
-    const month = parts[1].padStart(2, '0');
-    let year = parts[2];
+  const trimmed = dateStr.trim();
+  const numericParts = trimmed.replace(/[\/\-]/g, '.').split('.');
+  if (numericParts.length === 3 && numericParts.every((p) => /^\d+$/.test(p))) {
+    const day = numericParts[0].padStart(2, '0');
+    const month = numericParts[1].padStart(2, '0');
+    let year = numericParts[2];
     if (year.length === 2) year = `20${year}`;
     return `${year}-${month}-${day}`;
   }
-  return dateStr;
+
+  const norm = normalizeTurkish(trimmed);
+  const textMatch = norm.match(/^(\d{1,2})\s+([A-Z]{3,8})(?:\s+(\d{2,4}))?$/);
+  if (textMatch) {
+    const day = textMatch[1].padStart(2, '0');
+    const monthKey = textMatch[2].slice(0, 3);
+    const month = TR_MONTH_MAP[textMatch[2]] || TR_MONTH_MAP[monthKey];
+    if (month) {
+      let year = textMatch[3] || String(new Date().getFullYear());
+      if (year.length === 2) year = `20${year}`;
+      return `${year}-${month}-${day}`;
+    }
+  }
+
+  return trimmed;
 };
 
-// Extracts numerical amount from Turkish text (e.g. "1.450,50 TL" -> 1450.50)
+// Extracts numerical amount from Turkish ("1.450,50 TL") or US ("1,450.50") format
 export const parseTurkishAmount = (amountStr: string): number => {
-  const cleaned = amountStr
-    .replace(/[^\d,.-]/g, '')
-    .replace(/\./g, '')
-    .replace(',', '.');
-  const num = parseFloat(cleaned);
+  const raw = amountStr.replace(/[^\d,.-]/g, '').replace(/-$/g, '');
+  if (!raw) return 0;
+
+  // Determine decimal separator by last occurrence of ',' vs '.'
+  const lastComma = raw.lastIndexOf(',');
+  const lastDot = raw.lastIndexOf('.');
+  let normalized = raw;
+
+  if (lastComma > lastDot) {
+    // Turkish format: 1.450,50 -> 1450.50
+    normalized = raw.replace(/\./g, '').replace(',', '.');
+  } else if (lastDot > lastComma) {
+    // US format or plain decimal: 1,450.50 -> 1450.50
+    normalized = raw.replace(/,/g, '');
+  } else {
+    normalized = raw.replace(/,/g, '.');
+  }
+
+  const num = parseFloat(normalized);
   return isNaN(num) ? 0 : Math.abs(num);
 };
 
@@ -257,103 +301,121 @@ export const parseRawStatementText = (
   const { bank, bankName } = detectBankFromText(rawText);
 
   // Extract card last 4 digits
-  let cardLast4 = '4192';
-  const cardMatch = rawText.match(/(?:\*{3,4}\s*){1,3}(\d{4})/i) || rawText.match(/Kart\s*No[^\d]*(\d{4})/i);
+  let cardLast4 = '----';
+  const cardMatch =
+    rawText.match(/(?:\*{3,4}\s*){1,3}(\d{4})/i) ||
+    rawText.match(/Kart\s*No[^\d]*(\d{4})/i) ||
+    rawText.match(/\b(\d{4})\s*$/m);
   if (cardMatch) {
     cardLast4 = cardMatch[1];
   }
 
-  // Extract dates
-  let statementDate = '15/10/2026';
+  // Extract statement date
+  let statementDate = new Date().toLocaleDateString('tr-TR');
   const statementDateMatch =
-    rawText.match(/Hesap\s*Kesim(?:\s*Tarihi)?[:\s]*(\d{2}[./]\d{2}[./]\d{4})/i) ||
-    rawText.match(/(\d{2}[./]\d{2}[./]\d{4})/);
+    rawText.match(/Hesap\s*Kesim(?:\s*Tarihi)?[:\s]*(\d{2}[./\-]\d{2}[./\-]\d{4})/i) ||
+    rawText.match(/(\d{2}[./\-]\d{2}[./\-]\d{4})/);
   if (statementDateMatch) {
     statementDate = statementDateMatch[1];
   }
 
   // Extract total debt and minimum payment
   let totalDebt = 0;
-  const debtMatch = rawText.match(/D[oö]nem\s*Borcu[:\s]*([0-9.,]+)/i) || rawText.match(/Toplam\s*Bor[cç][:\s]*([0-9.,]+)/i);
+  const debtMatch =
+    rawText.match(/D[oö]nem\s*Borcu[:\s]*([0-9.,]+)/i) ||
+    rawText.match(/Toplam\s*Bor[cç][:\s]*([0-9.,]+)/i);
   if (debtMatch) {
     totalDebt = parseTurkishAmount(debtMatch[1]);
   }
 
   let minimumDue = 0;
-  const minMatch = rawText.match(/Asgari\s*[Öö]deme[:\s]*([0-9.,]+)/i);
+  const minMatch = rawText.match(/Asgari\s*[Öö]deme(?:\s*Tutar[ıi])?[:\s]*([0-9.,]+)/i);
   if (minMatch) {
     minimumDue = parseTurkishAmount(minMatch[1]);
   }
 
-  // Parse transaction lines
-  const lines = rawText.split('\n');
+  // Parse transaction lines flexibly for Turkish bank PDFs
+  const lines = rawText.split(/\r?\n/);
   const items: ParsedStatementItem[] = [];
   let totalInterestAndFees = 0;
 
-  // Regex pattern for transaction lines: Date (DD.MM.YYYY or DD/MM/YYYY) + Description + Amount (XXX,XX TL)
-  const txLineRegex = /(\d{2}[./]\d{2}[./]\d{2,4})\s+(.+?)\s+([0-9.,]+)\s*(?:TL)?$/i;
+  const datePrefixRegex =
+    /^(\d{1,2}[./\-]\d{1,2}[./\-]\d{2,4}|\d{1,2}\s+(?:Ocak|Şubat|Mart|Nisan|Mayıs|Haziran|Temmuz|Ağustos|Eylül|Ekim|Kasım|Aralık|Oca|Şub|Mar|Nis|May|Haz|Tem|Ağu|Eyl|Eki|Kas|Ara)(?:\s+\d{2,4})?)\s+(.+)$/i;
+
+  const amountTokenRegex = /([+-]?\s*\d{1,3}(?:[.,]\d{3})*[.,]\d{2})\s*(?:TL|TRY|USD|EUR)?/gi;
+
+  const skipLineKeywords = [
+    'HESAP KESIM',
+    'SON ODEME',
+    'DONEM BORCU',
+    'ASGARI ODEME',
+    'ONCEKI DONEM',
+    'KULLANILABILIR LIMIT',
+    'KART LIMITI',
+    'MUSTERI LIMITI',
+    'ODEME - TESEKKUR',
+    'TOPLAM BORC',
+  ];
 
   let index = 1;
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
+  let minIsoDate = '';
+  let maxIsoDate = '';
 
-    // Ignore headers
-    if (
-      trimmed.startsWith('Hesap Kesim') ||
-      trimmed.startsWith('Son Ödeme') ||
-      trimmed.startsWith('Dönem Borcu') ||
-      trimmed.startsWith('Asgari Ödeme')
-    ) {
+  for (const line of lines) {
+    const trimmed = line.replace(/\s+/g, ' ').trim();
+    if (!trimmed || trimmed.length < 10) continue;
+
+    const normLine = normalizeTurkish(trimmed);
+    if (skipLineKeywords.some((kw) => normLine.includes(kw))) {
       continue;
     }
 
-    const match = trimmed.match(txLineRegex);
-    if (match) {
-      const rawDate = match[1];
-      const desc = match[2].trim();
-      const rawAmt = match[3];
+    const dateMatch = trimmed.match(datePrefixRegex);
+    if (!dateMatch) continue;
 
-      const isoDate = parseTurkishDateToISO(rawDate);
-      const amount = parseTurkishAmount(rawAmt);
+    const rawDate = dateMatch[1];
+    const rest = dateMatch[2].trim();
 
-      if (amount <= 0) continue;
+    // Find all monetary amount tokens in the line; usually the transaction amount is the first or last
+    const amountMatches = [...rest.matchAll(amountTokenRegex)];
+    if (amountMatches.length === 0) continue;
 
-      // Check date range filter
-      if (filter) {
-        if (filter.startDate && isoDate < filter.startDate) continue;
-        if (filter.endDate && isoDate > filter.endDate) continue;
-      }
+    // Pick the last substantial amount token (works when descriptions include numbers/installments)
+    const chosen = amountMatches[amountMatches.length - 1];
+    const rawAmt = chosen[1];
+    const amount = parseTurkishAmount(rawAmt);
+    if (amount <= 0) continue;
 
-      const { category, isInterest } = categorizeDescription(desc, customRules);
-      if (isInterest) {
-        totalInterestAndFees += amount;
-      }
+    const descRaw = rest.slice(0, chosen.index).replace(/[+-]\s*$/, '').trim();
+    const desc = descRaw.replace(/\s{2,}/g, ' ').trim();
+    if (!desc || desc.length < 2) continue;
 
-      items.push({
-        id: `ocr-${index++}-${Date.now()}`,
-        date: isoDate,
-        description: desc,
-        amount,
-        category,
-        type: isInterest ? 'interest_fee' : 'expense',
-        selected: true,
-        assignedTo: isInterest ? 'dudu' : 'joint',
-      });
+    const isoDate = parseTurkishDateToISO(rawDate);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) continue;
+
+    if (!minIsoDate || isoDate < minIsoDate) minIsoDate = isoDate;
+    if (!maxIsoDate || isoDate > maxIsoDate) maxIsoDate = isoDate;
+
+    // Only apply date range filter when explicitly passed
+    if (filter) {
+      if (filter.startDate && isoDate < filter.startDate) continue;
+      if (filter.endDate && isoDate > filter.endDate) continue;
     }
-  }
 
-  // If no lines matched regex or this was a simulated format, calculate fallback items if totalDebt was found
-  if (items.length === 0 && totalDebt > 0) {
+    const { category, isInterest } = categorizeDescription(desc, customRules);
+    if (isInterest) {
+      totalInterestAndFees += amount;
+    }
+
     items.push({
-      id: `ocr-fallback-${Date.now()}`,
-      date: parseTurkishDateToISO(statementDate),
-      description: `${bankName} Dönem Borcu`,
-      amount: totalDebt,
-      category: 'other',
-      type: 'expense',
+      id: `ocr-${index++}-${Date.now()}`,
+      date: isoDate,
+      description: desc,
+      amount,
+      category,
+      type: isInterest ? 'interest_fee' : 'expense',
       selected: true,
-      assignedTo: 'joint',
+      assignedTo: isInterest ? 'dudu' : 'joint',
     });
   }
 
@@ -362,8 +424,8 @@ export const parseRawStatementText = (
     bank,
     cardLast4,
     statementDate,
-    startDate: filter?.startDate || '2026-09-15',
-    endDate: filter?.endDate || '2026-10-15',
+    startDate: filter?.startDate || minIsoDate || '2026-01-01',
+    endDate: filter?.endDate || maxIsoDate || new Date().toISOString().split('T')[0],
     totalDebt: totalDebt || items.reduce((acc, i) => acc + i.amount, 0),
     minimumDue: minimumDue || (totalDebt ? totalDebt * 0.2 : 0),
     totalInterestAndFees,
