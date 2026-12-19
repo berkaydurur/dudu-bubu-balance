@@ -172,6 +172,22 @@ function mapSettlementRow(row) {
   };
 }
 
+function mapOverdraftRow(row) {
+  const totalLimit = Number(row.total_limit);
+  const usedAmount = Number(row.used_amount);
+  return {
+    id: row.id,
+    bankName: row.bank_name,
+    accountName: row.account_name,
+    owner: row.owner,
+    totalLimit,
+    usedAmount,
+    availableLimit: Math.max(0, totalLimit - usedAmount),
+    interestRateMonthly: Number(row.interest_rate_monthly),
+    note: row.note || undefined,
+  };
+}
+
 async function getOrCreateCouple(pairCodeRaw) {
   const pairCode = (pairCodeRaw || DEFAULT_PAIR_CODE).trim().toUpperCase();
   const existing = await pool.query('SELECT * FROM couples WHERE pair_code = $1', [pairCode]);
@@ -291,13 +307,14 @@ const server = http.createServer(async (req, res) => {
     const couple = await getOrCreateCouple(pairCode);
 
     if (req.method === 'GET' && pathname === '/api/sync') {
-      const [cardsRes, txRes, goalsRes, historyRes, catBudgetsRes, settlementsRes] = await Promise.all([
+      const [cardsRes, txRes, goalsRes, historyRes, catBudgetsRes, settlementsRes, overdraftRes] = await Promise.all([
         pool.query('SELECT * FROM cards WHERE couple_id = $1 ORDER BY created_at ASC', [couple.id]),
         pool.query('SELECT * FROM transactions WHERE couple_id = $1 ORDER BY tx_date DESC, created_at DESC', [couple.id]),
         pool.query('SELECT * FROM savings_goals WHERE couple_id = $1 ORDER BY created_at ASC', [couple.id]),
         pool.query('SELECT * FROM goal_history WHERE couple_id = $1 ORDER BY entry_date DESC, created_at DESC', [couple.id]),
         pool.query('SELECT * FROM category_budgets WHERE couple_id = $1 ORDER BY category ASC', [couple.id]),
         pool.query('SELECT * FROM settlements WHERE couple_id = $1 ORDER BY settled_at DESC, created_at DESC', [couple.id]),
+        pool.query('SELECT * FROM overdraft_accounts WHERE couple_id = $1 ORDER BY created_at ASC', [couple.id]),
       ]);
 
       return sendJson(res, 200, {
@@ -307,6 +324,7 @@ const server = http.createServer(async (req, res) => {
         goals: goalsRes.rows.map((g) => mapGoalRow(g, historyRes.rows)),
         categoryBudgets: catBudgetsRes.rows.map(mapCategoryBudgetRow),
         settlements: settlementsRes.rows.map(mapSettlementRow),
+        overdraftAccounts: overdraftRes.rows.map(mapOverdraftRow),
       });
     }
 
@@ -560,8 +578,59 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 201, { ok: true, id });
     }
 
+    if (req.method === 'POST' && pathname === '/api/overdraft-accounts') {
+      const acc = await readBody(req);
+      await pool.query(
+        `INSERT INTO overdraft_accounts (
+          id, couple_id, bank_name, account_name, owner, total_limit, used_amount, interest_rate_monthly, note
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        [
+          acc.id,
+          couple.id,
+          acc.bankName,
+          acc.accountName,
+          acc.owner,
+          acc.totalLimit,
+          acc.usedAmount || 0,
+          acc.interestRateMonthly || 4.25,
+          acc.note || null,
+        ]
+      );
+      return sendJson(res, 201, { ok: true, id: acc.id });
+    }
+
+    if (req.method === 'PUT' && pathname.startsWith('/api/overdraft-accounts/')) {
+      const accId = decodeURIComponent(pathname.replace('/api/overdraft-accounts/', ''));
+      const acc = await readBody(req);
+      await pool.query(
+        `UPDATE overdraft_accounts
+         SET bank_name = $1, account_name = $2, owner = $3,
+             total_limit = $4, used_amount = $5, interest_rate_monthly = $6, note = $7
+         WHERE id = $8 AND couple_id = $9`,
+        [
+          acc.bankName,
+          acc.accountName,
+          acc.owner,
+          acc.totalLimit,
+          acc.usedAmount || 0,
+          acc.interestRateMonthly || 4.25,
+          acc.note || null,
+          accId,
+          couple.id,
+        ]
+      );
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (req.method === 'DELETE' && pathname.startsWith('/api/overdraft-accounts/')) {
+      const accId = decodeURIComponent(pathname.replace('/api/overdraft-accounts/', ''));
+      await pool.query('DELETE FROM overdraft_accounts WHERE id = $1 AND couple_id = $2', [accId, couple.id]);
+      return sendJson(res, 200, { ok: true });
+    }
+
     if (req.method === 'DELETE' && pathname === '/api/couple/reset') {
       await withTransaction(async (client) => {
+        await client.query('DELETE FROM overdraft_accounts WHERE couple_id = $1', [couple.id]);
         await client.query('DELETE FROM settlements WHERE couple_id = $1', [couple.id]);
         await client.query('DELETE FROM category_budgets WHERE couple_id = $1', [couple.id]);
         await client.query('DELETE FROM goal_history WHERE couple_id = $1', [couple.id]);

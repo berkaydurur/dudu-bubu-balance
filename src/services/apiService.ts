@@ -3,6 +3,7 @@ import {
   CategoryBudget,
   CoupleProfile,
   ExpenseCategory,
+  OverdraftAccount,
   PartnerId,
   SavingsGoal,
   SettlementRecord,
@@ -22,6 +23,7 @@ export interface SyncPayload {
   goals: SavingsGoal[];
   categoryBudgets: CategoryBudget[];
   settlements: SettlementRecord[];
+  overdraftAccounts: OverdraftAccount[];
 }
 
 class ApiService {
@@ -154,6 +156,26 @@ class ApiService {
     await this.request('/api/settlements', {
       method: 'POST',
       body: JSON.stringify({ amount, fromPartner, toPartner, note }),
+    });
+  }
+
+  async addOverdraftAccount(account: OverdraftAccount): Promise<void> {
+    await this.request('/api/overdraft-accounts', {
+      method: 'POST',
+      body: JSON.stringify(account),
+    });
+  }
+
+  async updateOverdraftAccount(account: OverdraftAccount): Promise<void> {
+    await this.request(`/api/overdraft-accounts/${encodeURIComponent(account.id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(account),
+    });
+  }
+
+  async deleteOverdraftAccount(id: string): Promise<void> {
+    await this.request(`/api/overdraft-accounts/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
     });
   }
 

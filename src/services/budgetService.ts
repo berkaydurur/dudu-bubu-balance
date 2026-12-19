@@ -3,6 +3,7 @@ import {
   CoupleProfile,
   CoupleSummary,
   ExpenseCategory,
+  OverdraftAccount,
   PeriodMode,
   SettlementRecord,
   Transaction,
@@ -345,6 +346,85 @@ export const exportTransactionsToCSV = (transactions: Transaction[]): string => 
   ]);
 
   return '\uFEFF' + [header.join(','), ...rows.map((r) => r.join(','))].join('\n');
+};
+
+export interface NextMonthForecast {
+  nextMonthLabel: string;
+  recurringEstimate: number;
+  nextMonthInstallments: number;
+  variableAverage: number;
+  overdraftInterestEstimate: number;
+  projectedTotal: number;
+  activeMonthsCount: number;
+}
+
+export const calculateNextMonthForecast = (
+  transactions: Transaction[],
+  overdraftAccounts: OverdraftAccount[] = []
+): NextMonthForecast => {
+  const now = new Date();
+  const nextMonthDate = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+  const nextMonthKey = `${nextMonthDate.getFullYear()}-${String(nextMonthDate.getMonth() + 1).padStart(2, '0')}`;
+  const nextMonthLabel = `${MONTHS_TR[nextMonthDate.getMonth()]} ${nextMonthDate.getFullYear()}`;
+  const currentMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+
+  // 1. Next month scheduled installments
+  let nextMonthInstallments = 0;
+  transactions.forEach((tx) => {
+    if (
+      (tx.installmentCount || 1) > 1 &&
+      (tx.type === 'expense' || tx.type === 'interest_fee') &&
+      tx.date.startsWith(nextMonthKey)
+    ) {
+      nextMonthInstallments += tx.amount;
+    }
+  });
+
+  // 2. Group historical/current expenses by month (excluding future installments)
+  const recurringByMonth: Record<string, number> = {};
+  const variableByMonth: Record<string, number> = {};
+
+  transactions.forEach((tx) => {
+    if (tx.type !== 'expense' && tx.type !== 'interest_fee') return;
+    const mKey = tx.date.slice(0, 7);
+    if (mKey > currentMonthKey) return; // don't count future months in historical average
+
+    if (tx.isRecurring) {
+      recurringByMonth[mKey] = (recurringByMonth[mKey] || 0) + tx.amount;
+    } else if ((tx.installmentCount || 1) <= 1) {
+      variableByMonth[mKey] = (variableByMonth[mKey] || 0) + tx.amount;
+    }
+  });
+
+  // Use the latest month's recurring total as the fixed baseline
+  const recurringMonths = Object.keys(recurringByMonth).sort();
+  const recurringEstimate =
+    recurringMonths.length > 0 ? recurringByMonth[recurringMonths[recurringMonths.length - 1]] : 0;
+
+  // Average variable spending over active months (up to last 6)
+  const variableMonths = Object.keys(variableByMonth).sort().slice(-6);
+  const activeMonthsCount = variableMonths.length;
+  const variableSum = variableMonths.reduce((acc, k) => acc + variableByMonth[k], 0);
+  const variableAverage = activeMonthsCount > 0 ? variableSum / activeMonthsCount : 0;
+
+  // 3. Overdraft (Ek Hesap / KMH) monthly interest incl. %15 KKDF + %15 BSMV (x1.30)
+  const overdraftInterestEstimate = overdraftAccounts.reduce((acc, oa) => {
+    if (oa.usedAmount <= 0) return acc;
+    return acc + oa.usedAmount * ((oa.interestRateMonthly || 4.25) / 100) * 1.3;
+  }, 0);
+
+  const projectedTotal =
+    recurringEstimate + nextMonthInstallments + variableAverage + overdraftInterestEstimate;
+
+  return {
+    nextMonthLabel,
+    recurringEstimate,
+    nextMonthInstallments,
+    variableAverage,
+    overdraftInterestEstimate,
+    projectedTotal,
+    activeMonthsCount,
+  };
 };
 
 export const formatCurrency = (amount: number, currency = '₺'): string => {

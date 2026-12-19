@@ -106,6 +106,18 @@ export interface CardItem {
   accentColor: string;
 }
 
+export interface OverdraftAccount {
+  id: string;
+  bankName: string;
+  accountName: string;
+  owner: PartnerId | 'joint';
+  totalLimit: number;
+  usedAmount: number;
+  availableLimit: number;
+  interestRateMonthly: number;
+  note?: string;
+}
+
 export interface SavingsGoal {
   id: string;
   title: string;

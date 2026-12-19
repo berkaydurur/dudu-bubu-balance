@@ -17,6 +17,7 @@ import {
   CategoryBudget,
   CoupleProfile,
   ExpenseCategory,
+  OverdraftAccount,
   PeriodMode,
   SavingsGoal,
   SettlementRecord,
@@ -25,7 +26,9 @@ import {
 import { apiService } from './src/services/apiService';
 import {
   calculateCoupleSummary,
+  calculateNextMonthForecast,
   filterTransactionsByPeriod,
+  formatCurrency,
   getCategoryBreakdown,
   getPeriodBounds,
 } from './src/services/budgetService';
@@ -43,6 +46,8 @@ import { AddCardModal } from './src/components/AddCardModal';
 import { CoupleSyncModal } from './src/components/CoupleSyncModal';
 import { AddSavingsModal } from './src/components/AddSavingsModal';
 import { AddNewGoalModal } from './src/components/AddNewGoalModal';
+import { OverdraftSection } from './src/components/OverdraftSection';
+import { AddOverdraftModal } from './src/components/AddOverdraftModal';
 
 const fallbackProfile: CoupleProfile = {
   id: 'couple-1',
@@ -75,6 +80,7 @@ export default function App() {
   const [goals, setGoals] = useState<SavingsGoal[]>([]);
   const [categoryBudgets, setCategoryBudgets] = useState<CategoryBudget[]>([]);
   const [settlements, setSettlements] = useState<SettlementRecord[]>([]);
+  const [overdraftAccounts, setOverdraftAccounts] = useState<OverdraftAccount[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [dbError, setDbError] = useState<string | null>(null);
 
@@ -93,6 +99,8 @@ export default function App() {
   const [isNewGoalVisible, setIsNewGoalVisible] = useState(false);
   const [selectedGoalForDeposit, setSelectedGoalForDeposit] = useState<SavingsGoal | null>(null);
   const [preselectedCardForOCR, setPreselectedCardForOCR] = useState<CardItem | null>(null);
+  const [isOverdraftModalVisible, setIsOverdraftModalVisible] = useState(false);
+  const [editingOverdraft, setEditingOverdraft] = useState<OverdraftAccount | null>(null);
 
   const loadFromPostgres = useCallback(async (pairCodeOverride?: string) => {
     try {
@@ -104,6 +112,7 @@ export default function App() {
       setGoals(data.goals);
       setCategoryBudgets(data.categoryBudgets || []);
       setSettlements(data.settlements || []);
+      setOverdraftAccounts(data.overdraftAccounts || []);
     } catch (err: any) {
       console.error('PostgreSQL sync error:', err);
       setDbError('Veritabanı sunucusuna bağlanılamadı (localhost:3001).');
@@ -137,6 +146,31 @@ export default function App() {
 
   const summary = calculateCoupleSummary(periodTransactions, profile, periodSettlements);
   const categoryAlerts = getCategoryBreakdown(periodTransactions, categoryBudgets);
+  const nextMonthForecast = calculateNextMonthForecast(transactions, overdraftAccounts);
+
+  const handleSaveOverdraft = async (account: OverdraftAccount, isEditing: boolean) => {
+    try {
+      if (isEditing) {
+        await apiService.updateOverdraftAccount(account);
+      } else {
+        await apiService.addOverdraftAccount(account);
+      }
+      await loadFromPostgres();
+    } catch (err) {
+      console.error('Save overdraft error:', err);
+      Alert.alert('Hata', 'Ek hesap kaydedilemedi.');
+    }
+  };
+
+  const handleDeleteOverdraft = async (id: string) => {
+    try {
+      await apiService.deleteOverdraftAccount(id);
+      await loadFromPostgres();
+    } catch (err) {
+      console.error('Delete overdraft error:', err);
+      Alert.alert('Hata', 'Ek hesap silinemedi.');
+    }
+  };
 
   const handleAddTransaction = async (newTx: Transaction) => {
     try {
@@ -400,6 +434,40 @@ export default function App() {
               }}
             />
 
+            {/* Next Month Average Expense Forecast Preview */}
+            <TouchableOpacity
+              style={styles.forecastBanner}
+              activeOpacity={0.8}
+              onPress={() => setActiveTab('analytics')}
+            >
+              <View style={styles.forecastBannerIcon}>
+                <Ionicons name="trending-up-outline" size={18} color={Colors.textPrimary} />
+              </View>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={styles.forecastBannerLabel} numberOfLines={1}>
+                  {nextMonthForecast.nextMonthLabel} Tahmini Gider
+                </Text>
+                <Text style={styles.forecastBannerSub} numberOfLines={1}>
+                  Sabit + taksit + ortalama + KMH faizi
+                </Text>
+              </View>
+              <Text style={styles.forecastBannerValue}>
+                {formatCurrency(nextMonthForecast.projectedTotal)}
+              </Text>
+            </TouchableOpacity>
+
+            <OverdraftSection
+              accounts={overdraftAccounts}
+              onAddAccount={() => {
+                setEditingOverdraft(null);
+                setIsOverdraftModalVisible(true);
+              }}
+              onSelectAccount={(acc) => {
+                setEditingOverdraft(acc);
+                setIsOverdraftModalVisible(true);
+              }}
+            />
+
             <SavingsGoalList
               goals={goals}
               onAddContribution={(goal) => {
@@ -432,6 +500,18 @@ export default function App() {
               onScanStatementForCard={(card) => {
                 setPreselectedCardForOCR(card);
                 setIsOCRVisible(true);
+              }}
+            />
+
+            <OverdraftSection
+              accounts={overdraftAccounts}
+              onAddAccount={() => {
+                setEditingOverdraft(null);
+                setIsOverdraftModalVisible(true);
+              }}
+              onSelectAccount={(acc) => {
+                setEditingOverdraft(acc);
+                setIsOverdraftModalVisible(true);
               }}
             />
 
@@ -487,6 +567,7 @@ export default function App() {
             previousPeriodTransactions={previousPeriodTransactions}
             allTransactions={transactions}
             cards={cards}
+            overdraftAccounts={overdraftAccounts}
             categoryBudgets={categoryBudgets}
             settlements={settlements}
             onUpsertCategoryBudget={handleUpsertCategoryBudget}
@@ -571,6 +652,17 @@ export default function App() {
         visible={isNewGoalVisible}
         onClose={() => setIsNewGoalVisible(false)}
         onAddGoal={handleAddNewGoal}
+      />
+
+      <AddOverdraftModal
+        visible={isOverdraftModalVisible}
+        editingAccount={editingOverdraft}
+        onClose={() => {
+          setIsOverdraftModalVisible(false);
+          setEditingOverdraft(null);
+        }}
+        onSaveAccount={handleSaveOverdraft}
+        onDeleteAccount={handleDeleteOverdraft}
       />
     </SafeAreaView>
   );
@@ -674,5 +766,42 @@ const styles = StyleSheet.create({
   tabLabelActive: {
     color: Colors.textPrimary,
     fontWeight: '700',
+  },
+  forecastBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.card,
+    borderRadius: 14,
+    padding: 13,
+    marginHorizontal: 16,
+    marginTop: 18,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    gap: 10,
+  },
+  forecastBannerIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 9,
+    backgroundColor: Colors.cardSubtle,
+    justifyContent: 'center',
+    alignItems: 'center',
+    flexShrink: 0,
+  },
+  forecastBannerLabel: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+  },
+  forecastBannerSub: {
+    fontSize: 10.5,
+    color: Colors.textMuted,
+    marginTop: 1,
+  },
+  forecastBannerValue: {
+    fontSize: 13.5,
+    fontWeight: '800',
+    color: Colors.textPrimary,
+    flexShrink: 0,
   },
 });

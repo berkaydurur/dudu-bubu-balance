@@ -7,10 +7,12 @@ import {
   CategoryBudget,
   CoupleSummary,
   ExpenseCategory,
+  OverdraftAccount,
   SettlementRecord,
   Transaction,
 } from '../types';
 import {
+  calculateNextMonthForecast,
   CATEGORY_META,
   formatCurrency,
   getCategoryBreakdown,
@@ -26,6 +28,7 @@ interface Props {
   previousPeriodTransactions: Transaction[];
   allTransactions: Transaction[];
   cards: CardItem[];
+  overdraftAccounts?: OverdraftAccount[];
   categoryBudgets: CategoryBudget[];
   settlements: SettlementRecord[];
   onUpsertCategoryBudget: (category: ExpenseCategory, limit: number) => void;
@@ -38,6 +41,7 @@ export const AnalyticsCharts: React.FC<Props> = ({
   previousPeriodTransactions,
   allTransactions,
   cards,
+  overdraftAccounts = [],
   categoryBudgets,
   settlements,
   onUpsertCategoryBudget,
@@ -61,6 +65,7 @@ export const AnalyticsCharts: React.FC<Props> = ({
   const monthlyTrend = getMonthlyTrend(allTransactions, 6);
   const maxTrendVal = Math.max(...monthlyTrend.map((m) => Math.max(m.expense, m.income)), 1);
   const mom = getMonthOverMonthChange(periodTransactions, previousPeriodTransactions);
+  const forecast = calculateNextMonthForecast(allTransactions, overdraftAccounts);
 
   const handleSaveCategoryLimit = () => {
     if (!editingCat) return;
@@ -88,6 +93,41 @@ export const AnalyticsCharts: React.FC<Props> = ({
       </View>
 
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
+        {/* 0. Next Month Projected Average Expense */}
+        <View style={[styles.sectionCard, Shadows.soft]}>
+          <View style={styles.sectionHeaderRow}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={styles.sectionTitle}>Gelecek Ay Ortalama Gider Tahmini</Text>
+              <Text style={styles.sectionSubtitle}>
+                {forecast.nextMonthLabel} • {forecast.activeMonthsCount > 0 ? `Son ${forecast.activeMonthsCount} ay verisi + sabit + taksit` : 'Sabit + taksit + KMH'}
+              </Text>
+            </View>
+          </View>
+
+          <Text style={styles.forecastHero}>{formatCurrency(forecast.projectedTotal)}</Text>
+
+          <View style={styles.forecastBreakdown}>
+            <View style={styles.futureRow}>
+              <Text style={styles.forecastRowLabel}>Sabit / Tekrarlayan Giderler</Text>
+              <Text style={styles.forecastRowVal}>{formatCurrency(forecast.recurringEstimate)}</Text>
+            </View>
+            <View style={styles.futureRow}>
+              <Text style={styles.forecastRowLabel}>Gelecek Ay Taksit Yükü</Text>
+              <Text style={styles.forecastRowVal}>{formatCurrency(forecast.nextMonthInstallments)}</Text>
+            </View>
+            <View style={styles.futureRow}>
+              <Text style={styles.forecastRowLabel}>Değişken Harcama Ortalaması</Text>
+              <Text style={styles.forecastRowVal}>{formatCurrency(forecast.variableAverage)}</Text>
+            </View>
+            <View style={[styles.futureRow, { borderBottomWidth: 0 }]}>
+              <Text style={styles.forecastRowLabel}>Ek Hesap (KMH) Tahmini Faizi</Text>
+              <Text style={[styles.forecastRowVal, forecast.overdraftInterestEstimate > 0 && { color: Colors.interest }]}>
+                {formatCurrency(forecast.overdraftInterestEstimate)}
+              </Text>
+            </View>
+          </View>
+        </View>
+
         {/* 1. Cashflow & Month-over-Month Change */}
         <View style={[styles.sectionCard, Shadows.soft]}>
           <View style={styles.sectionHeaderRow}>
@@ -519,6 +559,34 @@ const styles = StyleSheet.create({
     padding: 16,
     borderWidth: 1,
     borderColor: Colors.border,
+  },
+  forecastHero: {
+    fontSize: 26,
+    fontWeight: '800',
+    color: Colors.textPrimary,
+    letterSpacing: -0.5,
+    marginBottom: 8,
+  },
+  forecastBreakdown: {
+    backgroundColor: Colors.cardMuted,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    borderWidth: 1,
+    borderColor: Colors.borderLight,
+  },
+  forecastRowLabel: {
+    fontSize: 11.5,
+    fontWeight: '500',
+    color: Colors.textSecondary,
+    flex: 1,
+    marginRight: 8,
+  },
+  forecastRowVal: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+    flexShrink: 0,
   },
   sectionHeaderRow: {
     flexDirection: 'row',
