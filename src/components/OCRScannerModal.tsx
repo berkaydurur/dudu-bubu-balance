@@ -14,7 +14,6 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { Colors, Shadows } from '../constants/theme';
 import {
-  BankType,
   CardItem,
   ExpenseCategory,
   ParsedStatementItem,
@@ -22,7 +21,6 @@ import {
   StatementParseResult,
   Transaction,
 } from '../types';
-import { sampleBankStatements } from '../constants/mockData';
 import {
   categorizeDescription,
   CustomCategoryRule,
@@ -33,7 +31,7 @@ import {
 import { CATEGORY_META, formatCurrency } from '../services/budgetService';
 import { extractTextFromPdfBuffer } from '../services/pdfExtractor';
 import { MascotImages } from './DuduBubuMascots';
-import { BankVectorIcon, PartnerVectorIcon } from './CustomIcons';
+import { PartnerVectorIcon } from './CustomIcons';
 
 interface Props {
   visible: boolean;
@@ -66,12 +64,11 @@ export const OCRScannerModal: React.FC<Props> = ({
   onClose,
   onImportTransactions,
 }) => {
-  const [selectedBankKey, setSelectedBankKey] = useState<string>('garanti');
-  const [statementText, setStatementText] = useState<string>(sampleBankStatements.garanti.rawTextPreview || '');
-  const [startDate, setStartDate] = useState<string>('2026-09-15');
-  const [endDate, setEndDate] = useState<string>('2026-10-15');
-  const [parseResult, setParseResult] = useState<StatementParseResult>(sampleBankStatements.garanti);
-  const [items, setItems] = useState<ParsedStatementItem[]>(sampleBankStatements.garanti.items);
+  const [statementText, setStatementText] = useState<string>('');
+  const [startDate, setStartDate] = useState<string>('');
+  const [endDate, setEndDate] = useState<string>('');
+  const [parseResult, setParseResult] = useState<StatementParseResult | null>(null);
+  const [items, setItems] = useState<ParsedStatementItem[]>([]);
   const [selectedCardId, setSelectedCardId] = useState<string>(preselectedCard?.id || cards[0]?.id || '');
   const [showRawInput, setShowRawInput] = useState<boolean>(false);
   const [isParsingPdf, setIsParsingPdf] = useState<boolean>(false);
@@ -104,27 +101,6 @@ export const OCRScannerModal: React.FC<Props> = ({
         type: nextType,
       };
     });
-  };
-
-  const handleSelectSampleBank = (bankKey: string) => {
-    setSelectedBankKey(bankKey);
-    const template = sampleBankStatements[bankKey];
-    if (template) {
-      setStatementText(template.rawTextPreview || '');
-      setStartDate(template.startDate);
-      setEndDate(template.endDate);
-      setParseResult(template);
-      setItems(
-        applyRulesToItems(
-          template.items.map((i) => ({
-            ...i,
-            selected: true,
-            assignedTo: currentUserPartnerId,
-          })),
-          customRules
-        )
-      );
-    }
   };
 
   const handleApplyFilter = () => {
@@ -292,7 +268,7 @@ export const OCRScannerModal: React.FC<Props> = ({
         cardId: selectedCardId || undefined,
         date: item.date,
         isInterestOrFee: isInterest,
-        note: `Ekstre (${parseResult.bankName})`,
+        note: `Ekstre (${parseResult?.bankName || 'Banka'})`,
       };
     });
 
@@ -325,41 +301,10 @@ export const OCRScannerModal: React.FC<Props> = ({
         </View>
 
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
-          {/* 1. Bank Templates + File Upload / Paste */}
+          {/* 1. File Upload / Paste */}
           <View style={[styles.sectionBox, Shadows.soft]}>
-            <Text style={styles.sectionTitle}>1. Banka Şablonu veya Dosya Yükle</Text>
-            <Text style={styles.sectionSub}>Örnek format seçin, dosya yükleyin veya metin yapıştırın:</Text>
-
-            <View style={styles.bankPillsRow}>
-              {(
-                [
-                  { key: 'garanti', label: 'Garanti' },
-                  { key: 'akbank', label: 'Akbank' },
-                  { key: 'yapikredi', label: 'Yapı Kredi' },
-                  { key: 'enpara', label: 'Enpara' },
-                  { key: 'isbank', label: 'İş Bankası' },
-                ] as { key: BankType; label: string }[]
-              ).map((bank) => (
-                <TouchableOpacity
-                  key={bank.key}
-                  style={[
-                    styles.bankPill,
-                    selectedBankKey === bank.key && styles.bankPillActive,
-                  ]}
-                  onPress={() => handleSelectSampleBank(bank.key)}
-                >
-                  <BankVectorIcon bank={bank.key} size={13} />
-                  <Text
-                    style={[
-                      styles.bankPillText,
-                      selectedBankKey === bank.key && styles.bankPillTextActive,
-                    ]}
-                  >
-                    {bank.label}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
+            <Text style={styles.sectionTitle}>1. Ekstre Dosyası Yükle veya Metin Yapıştır</Text>
+            <Text style={styles.sectionSub}>PDF, TXT veya CSV banka ekstrenizi yükleyin ya da metni yapıştırın:</Text>
 
             <View style={styles.uploadRow}>
               <TouchableOpacity
@@ -403,7 +348,19 @@ export const OCRScannerModal: React.FC<Props> = ({
             )}
           </View>
 
+          {/* Empty state before any real statement is uploaded */}
+          {!parseResult && (
+            <View style={[styles.sectionBox, Shadows.soft, { alignItems: 'center', paddingVertical: 28, gap: 6 }]}>
+              <Ionicons name="document-text-outline" size={32} color={Colors.textMuted} />
+              <Text style={[styles.sectionTitle, { textAlign: 'center' }]}>Henüz ekstre yüklenmedi</Text>
+              <Text style={[styles.sectionSub, { textAlign: 'center', marginBottom: 0 }]}>
+                Yukarıdan PDF/TXT/CSV dosyanızı seçin veya ekstre metnini yapıştırın.
+              </Text>
+            </View>
+          )}
+
           {/* 2. Date Range Selector */}
+          {parseResult && (
           <View style={[styles.sectionBox, Shadows.soft]}>
             <View style={styles.dateRangeHeader}>
               <View style={{ flex: 1, minWidth: 0 }}>
@@ -416,8 +373,8 @@ export const OCRScannerModal: React.FC<Props> = ({
               </View>
             </View>
 
-            <View style={styles.datesInputRow}>
-              <View style={styles.dateInputCol}>
+            <View style={[styles.datesInputRow, { flexWrap: 'wrap' }]}>
+              <View style={[styles.dateInputCol, { minWidth: 120 }]}>
                 <Text style={styles.inputLabel}>Başlangıç</Text>
                 <TextInput
                   style={styles.dateTextInput}
@@ -427,7 +384,7 @@ export const OCRScannerModal: React.FC<Props> = ({
                 />
               </View>
 
-              <View style={styles.dateInputCol}>
+              <View style={[styles.dateInputCol, { minWidth: 120 }]}>
                 <Text style={styles.inputLabel}>Bitiş</Text>
                 <TextInput
                   style={styles.dateTextInput}
@@ -436,15 +393,16 @@ export const OCRScannerModal: React.FC<Props> = ({
                   placeholder="YYYY-AA-GG"
                 />
               </View>
-
-              <TouchableOpacity style={styles.filterBtn} onPress={handleApplyFilter}>
-                <Ionicons name="options-outline" size={14} color="#FFFFFF" />
-                <Text style={styles.filterBtnText}>Uygula</Text>
-              </TouchableOpacity>
             </View>
+            <TouchableOpacity style={[styles.filterBtn, { alignSelf: 'stretch', justifyContent: 'center', marginTop: 8 }]} onPress={handleApplyFilter}>
+              <Ionicons name="options-outline" size={14} color="#FFFFFF" />
+              <Text style={styles.filterBtnText}>Tarih Filtresini Uygula</Text>
+            </TouchableOpacity>
           </View>
+          )}
 
           {/* Statement Overview */}
+          {parseResult && (
           <View style={styles.overviewBox}>
             <View style={styles.overviewRow}>
               <View style={{ flex: 1, minWidth: 0, marginRight: 8 }}>
@@ -466,8 +424,10 @@ export const OCRScannerModal: React.FC<Props> = ({
               </View>
             )}
           </View>
+          )}
 
           {/* 3. Extracted Transactions + Category Rules */}
+          {parseResult && (
           <View style={[styles.sectionBox, Shadows.soft]}>
             <View style={styles.listHeaderRow}>
               <View style={{ flex: 1, minWidth: 0 }}>
@@ -720,6 +680,7 @@ export const OCRScannerModal: React.FC<Props> = ({
               })}
             </View>
           </View>
+          )}
         </ScrollView>
 
         {/* Bottom Import Bar */}

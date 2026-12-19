@@ -268,7 +268,7 @@ export const AuthScreen: React.FC<Props> = ({ onAuthenticated }) => {
           </View>
         </View>
 
-        <Text style={styles.version}>v1.2.1</Text>
+        <Text style={styles.version}>v1.2.2</Text>
       </ScrollView>
     </KeyboardAvoidingView>
   );
