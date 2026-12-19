@@ -375,6 +375,19 @@ class ApiService {
     const query = refresh ? '?refresh=1' : '';
     return this.request<TcmbRates>(`/api/rates${query}`);
   }
+
+  async getOcrStatus(): Promise<{ visionEnabled: boolean }> {
+    return this.request<{ visionEnabled: boolean }>('/api/ocr/status');
+  }
+
+  async parseStatementWithVision(
+    files: { mimeType: string; dataBase64: string; name?: string }[]
+  ): Promise<any> {
+    return this.request<any>('/api/ocr/parse-images', {
+      method: 'POST',
+      body: JSON.stringify({ files }),
+    });
+  }
 }
 
 export const apiService = new ApiService();

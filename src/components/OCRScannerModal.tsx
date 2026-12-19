@@ -30,6 +30,7 @@ import {
 } from '../services/ocrService';
 import { CATEGORY_META, formatCurrency } from '../services/budgetService';
 import { extractTextFromImageFile, extractTextFromPdfBuffer } from '../services/pdfExtractor';
+import { apiService } from '../services/apiService';
 import { MascotImages } from './DuduBubuMascots';
 import { PartnerVectorIcon } from './CustomIcons';
 
@@ -76,7 +77,7 @@ export const OCRScannerModal: React.FC<Props> = ({
   const [showRawInput, setShowRawInput] = useState<boolean>(false);
   const [isParsingPdf, setIsParsingPdf] = useState<boolean>(false);
   const [parseStatusText, setParseStatusText] = useState<string>('');
-  const [uploadedPages, setUploadedPages] = useState<{ id: string; name: string; text: string }[]>([]);
+  const [uploadedPages, setUploadedPages] = useState<{ id: string; name: string; text: string; file?: File }[]>([]);
   const [fileFeedback, setFileFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [isImporting, setIsImporting] = useState<boolean>(false);
   const [syncCardDebt, setSyncCardDebt] = useState<boolean>(true);
@@ -166,6 +167,91 @@ export const OCRScannerModal: React.FC<Props> = ({
 
       setFileFeedback(null);
       setIsParsingPdf(true);
+
+      // 1. Try Gemini Vision API on backend first for near-100% accuracy across all banks (images & PDFs)
+      const visionEligible = files.every((f) => {
+        const lower = String(f.name || '').toLowerCase();
+        const type = String(f.type || '');
+        return (
+          lower.endsWith('.pdf') ||
+          type.startsWith('image/') ||
+          /\.(png|jpe?g|webp|heic|bmp|gif)$/.test(lower)
+        );
+      });
+
+      if (visionEligible && typeof FileReader !== 'undefined') {
+        try {
+          setParseStatusText(`AI Vision ile ${files.length} sayfa okunuyor...`);
+          const encoded = await Promise.all(
+            files.map(
+              (f) =>
+                new Promise<{ mimeType: string; dataBase64: string; name: string }>((resolve, reject) => {
+                  const reader = new FileReader();
+                  reader.onload = () => {
+                    const dataUrl = String(reader.result || '');
+                    const commaIdx = dataUrl.indexOf(',');
+                    const dataBase64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : '';
+                    const lower = String(f.name || '').toLowerCase();
+                    const mimeType =
+                      f.type ||
+                      (lower.endsWith('.pdf')
+                        ? 'application/pdf'
+                        : lower.endsWith('.png')
+                        ? 'image/png'
+                        : 'image/jpeg');
+                    resolve({ mimeType, dataBase64, name: f.name });
+                  };
+                  reader.onerror = () => reject(new Error('Dosya okunamadı'));
+                  reader.readAsDataURL(f);
+                })
+            )
+          );
+
+          const aiRes = await apiService.parseStatementWithVision(encoded);
+          const aiItems: ParsedStatementItem[] = (aiRes.items || []).map((i: any) => ({
+            ...i,
+            selected: true,
+            assignedTo: currentUserPartnerId,
+          }));
+          setParseResult({
+            bankName: aiRes.bankName,
+            bank: aiRes.bank,
+            cardLast4: aiRes.cardLast4,
+            statementDate: aiRes.statementDate,
+            startDate: aiRes.startDate,
+            endDate: aiRes.endDate,
+            totalDebt: aiRes.totalDebt,
+            minimumDue: aiRes.minimumDue,
+            totalInterestAndFees: aiRes.totalInterestAndFees,
+            items: aiItems,
+          });
+          setStartDate(aiRes.startDate);
+          setEndDate(aiRes.endDate);
+          setItems(aiItems);
+          if (aiRes.cardLast4 && aiRes.cardLast4 !== '----') {
+            const matched = cards.find((c) => c.cardNumberLast4 === aiRes.cardLast4);
+            if (matched) setSelectedCardId(matched.id);
+          }
+          setUploadedPages(
+            files.map((f, idx) => ({
+              id: `ai-pg-${Date.now()}-${idx}`,
+              name: f.name,
+              text: '',
+              file: f,
+            }))
+          );
+          setFileFeedback({
+            type: 'success',
+            text: `AI Vision ile ${aiItems.length} işlem ayrıştırıldı (${aiRes.bankName} · ${aiRes.startDate} – ${aiRes.endDate}).`,
+          });
+          setIsParsingPdf(false);
+          setParseStatusText('');
+          return;
+        } catch (err: any) {
+          // If GEMINI_API_KEY is not configured yet, silently fall back to local PDF/Tesseract OCR
+          console.warn('[Vision OCR fallback to local]:', err?.message || err);
+        }
+      }
 
       const newlyExtracted: { id: string; name: string; text: string }[] = [];
       const failedNames: string[] = [];

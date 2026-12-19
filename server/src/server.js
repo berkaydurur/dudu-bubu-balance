@@ -1,6 +1,7 @@
 import http from 'node:http';
 import { pool, initDatabase, withTransaction } from './db.js';
 import { getTcmbInterestRates } from './ratesService.js';
+import { isVisionConfigured, parseStatementImagesWithGemini } from './visionOcrService.js';
 import {
   checkAuthRateLimit,
   clearAuthRateLimit,
@@ -26,12 +27,12 @@ function sendJson(res, statusCode, payload) {
   res.end(JSON.stringify(payload));
 }
 
-function readBody(req) {
+function readBody(req, maxBytes = 2 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
     let raw = '';
     req.on('data', (chunk) => {
       raw += chunk;
-      if (raw.length > 2 * 1024 * 1024) {
+      if (raw.length > maxBytes) {
         reject(new Error('Payload too large'));
       }
     });
@@ -494,6 +495,28 @@ const server = http.createServer(async (req, res) => {
         user: mapPublicUser(sessionRow),
         profile: mapCoupleRow(sessionRow),
       });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/ocr/status') {
+      return sendJson(res, 200, { visionEnabled: isVisionConfigured() });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/ocr/parse-images') {
+      const body = await readBody(req, 20 * 1024 * 1024);
+      try {
+        const result = await parseStatementImagesWithGemini(body.files);
+        return sendJson(res, 200, result);
+      } catch (err) {
+        if (err.code === 'GEMINI_NOT_CONFIGURED') {
+          return sendJson(res, 503, {
+            code: 'GEMINI_NOT_CONFIGURED',
+            error: err.message,
+          });
+        }
+        return sendJson(res, 502, {
+          error: err.message || 'AI OCR işlemi başarısız oldu.',
+        });
+      }
     }
 
     const couple = sessionRow;
