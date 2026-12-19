@@ -125,6 +125,24 @@ CREATE TABLE IF NOT EXISTS overdraft_accounts (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS loans (
+  id TEXT PRIMARY KEY,
+  couple_id TEXT NOT NULL REFERENCES couples(id) ON DELETE CASCADE,
+  bank_name TEXT NOT NULL,
+  loan_name TEXT NOT NULL,
+  loan_type TEXT NOT NULL DEFAULT 'ihtiyac',
+  owner TEXT NOT NULL CHECK (owner IN ('dudu', 'bubu', 'joint')),
+  principal_amount NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  monthly_payment NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  total_installments INTEGER NOT NULL DEFAULT 12,
+  paid_installments INTEGER NOT NULL DEFAULT 0,
+  interest_rate_monthly NUMERIC(5, 2) NOT NULL DEFAULT 0,
+  due_day INTEGER NOT NULL DEFAULT 15,
+  start_date DATE NOT NULL DEFAULT CURRENT_DATE,
+  note TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE INDEX IF NOT EXISTS idx_cards_couple ON cards(couple_id);
 CREATE INDEX IF NOT EXISTS idx_tx_couple_date ON transactions(couple_id, tx_date DESC, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_goals_couple ON savings_goals(couple_id);
@@ -132,6 +150,7 @@ CREATE INDEX IF NOT EXISTS idx_goal_history_goal ON goal_history(goal_id, entry_
 CREATE INDEX IF NOT EXISTS idx_cat_budgets_couple ON category_budgets(couple_id);
 CREATE INDEX IF NOT EXISTS idx_settlements_couple ON settlements(couple_id, settled_at DESC);
 CREATE INDEX IF NOT EXISTS idx_overdraft_couple ON overdraft_accounts(couple_id);
+CREATE INDEX IF NOT EXISTS idx_loans_couple ON loans(couple_id);
 
 -- Seed default empty couple profile for Berkay & Sultan (no mock transactions/cards/goals)
 INSERT INTO couples (id, pair_code, partner1_name, partner2_name, couple_since, currency, monthly_budget, salary_day)

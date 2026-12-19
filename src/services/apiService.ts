@@ -3,6 +3,7 @@ import {
   CategoryBudget,
   CoupleProfile,
   ExpenseCategory,
+  LoanItem,
   OverdraftAccount,
   PartnerId,
   SavingsGoal,
@@ -24,6 +25,7 @@ export interface SyncPayload {
   categoryBudgets: CategoryBudget[];
   settlements: SettlementRecord[];
   overdraftAccounts: OverdraftAccount[];
+  loans: LoanItem[];
 }
 
 class ApiService {
@@ -175,6 +177,32 @@ class ApiService {
 
   async deleteOverdraftAccount(id: string): Promise<void> {
     await this.request(`/api/overdraft-accounts/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  async addLoan(loan: LoanItem): Promise<void> {
+    await this.request('/api/loans', {
+      method: 'POST',
+      body: JSON.stringify(loan),
+    });
+  }
+
+  async updateLoan(loan: LoanItem): Promise<void> {
+    await this.request(`/api/loans/${encodeURIComponent(loan.id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(loan),
+    });
+  }
+
+  async payLoanInstallment(id: string): Promise<void> {
+    await this.request(`/api/loans/${encodeURIComponent(id)}/pay`, {
+      method: 'POST',
+    });
+  }
+
+  async deleteLoan(id: string): Promise<void> {
+    await this.request(`/api/loans/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
   }

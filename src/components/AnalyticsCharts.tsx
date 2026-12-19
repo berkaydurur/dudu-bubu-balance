@@ -7,6 +7,7 @@ import {
   CategoryBudget,
   CoupleSummary,
   ExpenseCategory,
+  LoanItem,
   OverdraftAccount,
   SettlementRecord,
   Transaction,
@@ -29,6 +30,7 @@ interface Props {
   allTransactions: Transaction[];
   cards: CardItem[];
   overdraftAccounts?: OverdraftAccount[];
+  loans?: LoanItem[];
   categoryBudgets: CategoryBudget[];
   settlements: SettlementRecord[];
   onUpsertCategoryBudget: (category: ExpenseCategory, limit: number) => void;
@@ -42,6 +44,7 @@ export const AnalyticsCharts: React.FC<Props> = ({
   allTransactions,
   cards,
   overdraftAccounts = [],
+  loans = [],
   categoryBudgets,
   settlements,
   onUpsertCategoryBudget,
@@ -65,7 +68,7 @@ export const AnalyticsCharts: React.FC<Props> = ({
   const monthlyTrend = getMonthlyTrend(allTransactions, 6);
   const maxTrendVal = Math.max(...monthlyTrend.map((m) => Math.max(m.expense, m.income)), 1);
   const mom = getMonthOverMonthChange(periodTransactions, previousPeriodTransactions);
-  const forecast = calculateNextMonthForecast(allTransactions, overdraftAccounts);
+  const forecast = calculateNextMonthForecast(allTransactions, overdraftAccounts, loans);
 
   const handleSaveCategoryLimit = () => {
     if (!editingCat) return;
@@ -112,8 +115,12 @@ export const AnalyticsCharts: React.FC<Props> = ({
               <Text style={styles.forecastRowVal}>{formatCurrency(forecast.recurringEstimate)}</Text>
             </View>
             <View style={styles.futureRow}>
-              <Text style={styles.forecastRowLabel}>Gelecek Ay Taksit Yükü</Text>
+              <Text style={styles.forecastRowLabel}>Gelecek Ay Kart Taksitleri</Text>
               <Text style={styles.forecastRowVal}>{formatCurrency(forecast.nextMonthInstallments)}</Text>
+            </View>
+            <View style={styles.futureRow}>
+              <Text style={styles.forecastRowLabel}>Aktif Kredi Taksitleri</Text>
+              <Text style={styles.forecastRowVal}>{formatCurrency(forecast.nextMonthLoans)}</Text>
             </View>
             <View style={styles.futureRow}>
               <Text style={styles.forecastRowLabel}>Değişken Harcama Ortalaması</Text>

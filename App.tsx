@@ -21,6 +21,7 @@ import {
   CategoryBudget,
   CoupleProfile,
   ExpenseCategory,
+  LoanItem,
   OverdraftAccount,
   PeriodMode,
   SavingsGoal,
@@ -52,6 +53,8 @@ import { AddSavingsModal } from './src/components/AddSavingsModal';
 import { AddNewGoalModal } from './src/components/AddNewGoalModal';
 import { OverdraftSection } from './src/components/OverdraftSection';
 import { AddOverdraftModal } from './src/components/AddOverdraftModal';
+import { LoanSection } from './src/components/LoanSection';
+import { AddLoanModal } from './src/components/AddLoanModal';
 
 const fallbackProfile: CoupleProfile = {
   id: 'couple-1',
@@ -85,6 +88,7 @@ export default function App() {
   const [categoryBudgets, setCategoryBudgets] = useState<CategoryBudget[]>([]);
   const [settlements, setSettlements] = useState<SettlementRecord[]>([]);
   const [overdraftAccounts, setOverdraftAccounts] = useState<OverdraftAccount[]>([]);
+  const [loans, setLoans] = useState<LoanItem[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [dbError, setDbError] = useState<string | null>(null);
 
@@ -152,6 +156,8 @@ export default function App() {
   const [preselectedCardForOCR, setPreselectedCardForOCR] = useState<CardItem | null>(null);
   const [isOverdraftModalVisible, setIsOverdraftModalVisible] = useState(false);
   const [editingOverdraft, setEditingOverdraft] = useState<OverdraftAccount | null>(null);
+  const [isLoanModalVisible, setIsLoanModalVisible] = useState(false);
+  const [editingLoan, setEditingLoan] = useState<LoanItem | null>(null);
 
   const navigateToTab = useCallback((nextTab: 'home' | 'cards' | 'savings' | 'analytics') => {
     const stack = tabHistoryRef.current;
@@ -170,7 +176,8 @@ export default function App() {
     isSyncVisible ||
     isDepositVisible ||
     isNewGoalVisible ||
-    isOverdraftModalVisible;
+    isOverdraftModalVisible ||
+    isLoanModalVisible;
 
   const prevAnyModalOpenRef = useRef(false);
   useEffect(() => {
@@ -197,6 +204,11 @@ export default function App() {
     if (isOverdraftModalVisible) {
       setIsOverdraftModalVisible(false);
       setEditingOverdraft(null);
+      return true;
+    }
+    if (isLoanModalVisible) {
+      setIsLoanModalVisible(false);
+      setEditingLoan(null);
       return true;
     }
     if (isAddCardVisible) {
@@ -235,6 +247,7 @@ export default function App() {
     isOCRVisible,
     isAddTxVisible,
     isOverdraftModalVisible,
+    isLoanModalVisible,
     isAddCardVisible,
     isDepositVisible,
     isNewGoalVisible,
@@ -276,6 +289,7 @@ export default function App() {
       setCategoryBudgets(data.categoryBudgets || []);
       setSettlements(data.settlements || []);
       setOverdraftAccounts(data.overdraftAccounts || []);
+      setLoans(data.loans || []);
     } catch (err: any) {
       console.error('PostgreSQL sync error:', err);
       setDbError('Veritabanı sunucusuna bağlanılamadı (localhost:3001).');
@@ -309,7 +323,53 @@ export default function App() {
 
   const summary = calculateCoupleSummary(periodTransactions, profile, periodSettlements);
   const categoryAlerts = getCategoryBreakdown(periodTransactions, categoryBudgets);
-  const nextMonthForecast = calculateNextMonthForecast(transactions, overdraftAccounts);
+  const nextMonthForecast = calculateNextMonthForecast(transactions, overdraftAccounts, loans);
+
+  const handleSaveLoan = async (loan: LoanItem, isEditing: boolean) => {
+    try {
+      if (isEditing) {
+        await apiService.updateLoan(loan);
+      } else {
+        await apiService.addLoan(loan);
+      }
+      await loadFromPostgres();
+    } catch (err) {
+      console.error('Save loan error:', err);
+      Alert.alert('Hata', 'Kredi kaydedilemedi.');
+    }
+  };
+
+  const handleDeleteLoan = async (id: string) => {
+    try {
+      await apiService.deleteLoan(id);
+      await loadFromPostgres();
+    } catch (err) {
+      console.error('Delete loan error:', err);
+      Alert.alert('Hata', 'Kredi silinemedi.');
+    }
+  };
+
+  const handlePayLoanInstallment = (loan: LoanItem) => {
+    const nextNum = loan.paidInstallments + 1;
+    Alert.alert(
+      'Taksit Ödemesi',
+      `${loan.bankName} - ${loan.loanName} için ${nextNum}/${loan.totalInstallments}. taksit (${formatCurrency(loan.monthlyPayment)}) ödendi olarak işaretlenip giderlere eklensin mi?`,
+      [
+        { text: 'İptal', style: 'cancel' },
+        {
+          text: 'Öde',
+          onPress: async () => {
+            try {
+              await apiService.payLoanInstallment(loan.id);
+              await loadFromPostgres();
+            } catch {
+              Alert.alert('Hata', 'Taksit ödemesi kaydedilemedi.');
+            }
+          },
+        },
+      ]
+    );
+  };
 
   const handleSaveOverdraft = async (account: OverdraftAccount, isEditing: boolean) => {
     try {
@@ -619,7 +679,7 @@ export default function App() {
                   {nextMonthForecast.nextMonthLabel} Tahmini Gider
                 </Text>
                 <Text style={styles.forecastBannerSub} numberOfLines={1}>
-                  Sabit + taksit + ortalama + KMH faizi
+                  Sabit + taksit + kredi + KMH faizi
                 </Text>
               </View>
               <Text style={styles.forecastBannerValue}>
@@ -637,6 +697,19 @@ export default function App() {
                 setEditingOverdraft(acc);
                 setIsOverdraftModalVisible(true);
               }}
+            />
+
+            <LoanSection
+              loans={loans}
+              onAddLoan={() => {
+                setEditingLoan(null);
+                setIsLoanModalVisible(true);
+              }}
+              onSelectLoan={(loan) => {
+                setEditingLoan(loan);
+                setIsLoanModalVisible(true);
+              }}
+              onPayInstallment={handlePayLoanInstallment}
             />
 
             <SavingsGoalList
@@ -684,6 +757,19 @@ export default function App() {
                 setEditingOverdraft(acc);
                 setIsOverdraftModalVisible(true);
               }}
+            />
+
+            <LoanSection
+              loans={loans}
+              onAddLoan={() => {
+                setEditingLoan(null);
+                setIsLoanModalVisible(true);
+              }}
+              onSelectLoan={(loan) => {
+                setEditingLoan(loan);
+                setIsLoanModalVisible(true);
+              }}
+              onPayInstallment={handlePayLoanInstallment}
             />
 
             <View style={{ marginTop: 6 }}>
@@ -739,6 +825,7 @@ export default function App() {
             allTransactions={transactions}
             cards={cards}
             overdraftAccounts={overdraftAccounts}
+            loans={loans}
             categoryBudgets={categoryBudgets}
             settlements={settlements}
             onUpsertCategoryBudget={handleUpsertCategoryBudget}
@@ -860,6 +947,17 @@ export default function App() {
         }}
         onSaveAccount={handleSaveOverdraft}
         onDeleteAccount={handleDeleteOverdraft}
+      />
+
+      <AddLoanModal
+        visible={isLoanModalVisible}
+        editingLoan={editingLoan}
+        onClose={() => {
+          setIsLoanModalVisible(false);
+          setEditingLoan(null);
+        }}
+        onSaveLoan={handleSaveLoan}
+        onDeleteLoan={handleDeleteLoan}
       />
     </SafeAreaView>
   );

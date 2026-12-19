@@ -118,6 +118,26 @@ export interface OverdraftAccount {
   note?: string;
 }
 
+export type LoanType = 'ihtiyac' | 'konut' | 'tasit' | 'egitim' | 'diger';
+
+export interface LoanItem {
+  id: string;
+  bankName: string;
+  loanName: string;
+  loanType: LoanType;
+  owner: PartnerId | 'joint';
+  principalAmount: number;
+  monthlyPayment: number;
+  totalInstallments: number;
+  paidInstallments: number;
+  remainingInstallments: number;
+  remainingTotal: number;
+  interestRateMonthly: number;
+  dueDay: number;
+  startDate: string;
+  note?: string;
+}
+
 export interface SavingsGoal {
   id: string;
   title: string;

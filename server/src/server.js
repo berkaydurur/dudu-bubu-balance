@@ -188,6 +188,32 @@ function mapOverdraftRow(row) {
   };
 }
 
+function mapLoanRow(row) {
+  const monthlyPayment = Number(row.monthly_payment);
+  const totalInstallments = Number(row.total_installments || 12);
+  const paidInstallments = Number(row.paid_installments || 0);
+  const remainingInstallments = Math.max(0, totalInstallments - paidInstallments);
+  return {
+    id: row.id,
+    bankName: row.bank_name,
+    loanName: row.loan_name,
+    loanType: row.loan_type,
+    owner: row.owner,
+    principalAmount: Number(row.principal_amount),
+    monthlyPayment,
+    totalInstallments,
+    paidInstallments,
+    remainingInstallments,
+    remainingTotal: remainingInstallments * monthlyPayment,
+    interestRateMonthly: Number(row.interest_rate_monthly),
+    dueDay: Number(row.due_day || 15),
+    startDate: row.start_date instanceof Date
+      ? row.start_date.toISOString().split('T')[0]
+      : String(row.start_date).slice(0, 10),
+    note: row.note || undefined,
+  };
+}
+
 async function getOrCreateCouple(pairCodeRaw) {
   const pairCode = (pairCodeRaw || DEFAULT_PAIR_CODE).trim().toUpperCase();
   const existing = await pool.query('SELECT * FROM couples WHERE pair_code = $1', [pairCode]);
@@ -307,7 +333,7 @@ const server = http.createServer(async (req, res) => {
     const couple = await getOrCreateCouple(pairCode);
 
     if (req.method === 'GET' && pathname === '/api/sync') {
-      const [cardsRes, txRes, goalsRes, historyRes, catBudgetsRes, settlementsRes, overdraftRes] = await Promise.all([
+      const [cardsRes, txRes, goalsRes, historyRes, catBudgetsRes, settlementsRes, overdraftRes, loansRes] = await Promise.all([
         pool.query('SELECT * FROM cards WHERE couple_id = $1 ORDER BY created_at ASC', [couple.id]),
         pool.query('SELECT * FROM transactions WHERE couple_id = $1 ORDER BY tx_date DESC, created_at DESC', [couple.id]),
         pool.query('SELECT * FROM savings_goals WHERE couple_id = $1 ORDER BY created_at ASC', [couple.id]),
@@ -315,6 +341,7 @@ const server = http.createServer(async (req, res) => {
         pool.query('SELECT * FROM category_budgets WHERE couple_id = $1 ORDER BY category ASC', [couple.id]),
         pool.query('SELECT * FROM settlements WHERE couple_id = $1 ORDER BY settled_at DESC, created_at DESC', [couple.id]),
         pool.query('SELECT * FROM overdraft_accounts WHERE couple_id = $1 ORDER BY created_at ASC', [couple.id]),
+        pool.query('SELECT * FROM loans WHERE couple_id = $1 ORDER BY created_at ASC', [couple.id]),
       ]);
 
       return sendJson(res, 200, {
@@ -325,6 +352,7 @@ const server = http.createServer(async (req, res) => {
         categoryBudgets: catBudgetsRes.rows.map(mapCategoryBudgetRow),
         settlements: settlementsRes.rows.map(mapSettlementRow),
         overdraftAccounts: overdraftRes.rows.map(mapOverdraftRow),
+        loans: loansRes.rows.map(mapLoanRow),
       });
     }
 
@@ -628,8 +656,120 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true });
     }
 
+    if (req.method === 'POST' && pathname === '/api/loans') {
+      const loan = await readBody(req);
+      await pool.query(
+        `INSERT INTO loans (
+          id, couple_id, bank_name, loan_name, loan_type, owner,
+          principal_amount, monthly_payment, total_installments, paid_installments,
+          interest_rate_monthly, due_day, start_date, note
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+        [
+          loan.id,
+          couple.id,
+          loan.bankName,
+          loan.loanName,
+          loan.loanType || 'ihtiyac',
+          loan.owner,
+          loan.principalAmount || 0,
+          loan.monthlyPayment,
+          loan.totalInstallments || 12,
+          loan.paidInstallments || 0,
+          loan.interestRateMonthly || 0,
+          loan.dueDay || 15,
+          loan.startDate || new Date().toISOString().split('T')[0],
+          loan.note || null,
+        ]
+      );
+      return sendJson(res, 201, { ok: true, id: loan.id });
+    }
+
+    if (req.method === 'PUT' && pathname.startsWith('/api/loans/')) {
+      const loanId = decodeURIComponent(pathname.replace('/api/loans/', ''));
+      const loan = await readBody(req);
+      await pool.query(
+        `UPDATE loans
+         SET bank_name = $1, loan_name = $2, loan_type = $3, owner = $4,
+             principal_amount = $5, monthly_payment = $6, total_installments = $7,
+             paid_installments = $8, interest_rate_monthly = $9, due_day = $10,
+             start_date = $11, note = $12
+         WHERE id = $13 AND couple_id = $14`,
+        [
+          loan.bankName,
+          loan.loanName,
+          loan.loanType || 'ihtiyac',
+          loan.owner,
+          loan.principalAmount || 0,
+          loan.monthlyPayment,
+          loan.totalInstallments || 12,
+          loan.paidInstallments || 0,
+          loan.interestRateMonthly || 0,
+          loan.dueDay || 15,
+          loan.startDate || new Date().toISOString().split('T')[0],
+          loan.note || null,
+          loanId,
+          couple.id,
+        ]
+      );
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (req.method === 'POST' && pathname.match(/^\/api\/loans\/[^/]+\/pay$/)) {
+      const loanId = decodeURIComponent(pathname.split('/')[3]);
+      const today = new Date().toISOString().split('T')[0];
+
+      await withTransaction(async (client) => {
+        const loanRes = await client.query(
+          'SELECT * FROM loans WHERE id = $1 AND couple_id = $2',
+          [loanId, couple.id]
+        );
+        if (loanRes.rows.length === 0) throw new Error('Loan not found');
+        const loan = loanRes.rows[0];
+        if (loan.paid_installments >= loan.total_installments) return;
+
+        const nextPaid = Number(loan.paid_installments) + 1;
+        await client.query(
+          'UPDATE loans SET paid_installments = $1 WHERE id = $2 AND couple_id = $3',
+          [nextPaid, loanId, couple.id]
+        );
+
+        const monthly = Number(loan.monthly_payment);
+        const owner = loan.owner;
+        const duduAmount = owner === 'joint' ? monthly / 2 : owner === 'dudu' ? monthly : 0;
+        const bubuAmount = owner === 'joint' ? monthly / 2 : owner === 'bubu' ? monthly : 0;
+        const splitType = owner === 'joint' ? 'equal' : owner === 'dudu' ? 'dudu_100' : 'bubu_100';
+
+        await insertSingleTransactionRow(client, couple.id, {
+          id: `loan-tx-${Date.now()}`,
+          title: `${loan.bank_name} - ${loan.loan_name} (${nextPaid}/${loan.total_installments})`,
+          amount: monthly,
+          type: 'expense',
+          category: 'bills',
+          categoryLabel: 'Kredi Taksiti',
+          paidBy: owner,
+          split: { type: splitType, duduAmount, bubuAmount },
+          date: today,
+          isRecurring: true,
+          installmentCount: Number(loan.total_installments),
+          installmentIndex: nextPaid,
+          installmentGroupId: loanId,
+          tags: ['#kredi'],
+          note: `${nextPaid}. taksit ödemesi`,
+        }, true);
+      });
+
+      return sendJson(res, 201, { ok: true });
+    }
+
+    if (req.method === 'DELETE' && pathname.startsWith('/api/loans/')) {
+      const loanId = decodeURIComponent(pathname.replace('/api/loans/', ''));
+      await pool.query('DELETE FROM loans WHERE id = $1 AND couple_id = $2', [loanId, couple.id]);
+      return sendJson(res, 200, { ok: true });
+    }
+
     if (req.method === 'DELETE' && pathname === '/api/couple/reset') {
       await withTransaction(async (client) => {
+        await client.query('DELETE FROM loans WHERE couple_id = $1', [couple.id]);
         await client.query('DELETE FROM overdraft_accounts WHERE couple_id = $1', [couple.id]);
         await client.query('DELETE FROM settlements WHERE couple_id = $1', [couple.id]);
         await client.query('DELETE FROM category_budgets WHERE couple_id = $1', [couple.id]);

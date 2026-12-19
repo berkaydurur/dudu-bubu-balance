@@ -3,6 +3,7 @@ import {
   CoupleProfile,
   CoupleSummary,
   ExpenseCategory,
+  LoanItem,
   OverdraftAccount,
   PeriodMode,
   SettlementRecord,
@@ -352,6 +353,7 @@ export interface NextMonthForecast {
   nextMonthLabel: string;
   recurringEstimate: number;
   nextMonthInstallments: number;
+  nextMonthLoans: number;
   variableAverage: number;
   overdraftInterestEstimate: number;
   projectedTotal: number;
@@ -360,7 +362,8 @@ export interface NextMonthForecast {
 
 export const calculateNextMonthForecast = (
   transactions: Transaction[],
-  overdraftAccounts: OverdraftAccount[] = []
+  overdraftAccounts: OverdraftAccount[] = [],
+  loans: LoanItem[] = []
 ): NextMonthForecast => {
   const now = new Date();
   const nextMonthDate = new Date(now.getFullYear(), now.getMonth() + 1, 1);
@@ -413,13 +416,26 @@ export const calculateNextMonthForecast = (
     return acc + oa.usedAmount * ((oa.interestRateMonthly || 4.25) / 100) * 1.3;
   }, 0);
 
+  // 4. Active loan monthly installments
+  const nextMonthLoans = loans.reduce((acc, loan) => {
+    if (loan.paidInstallments < loan.totalInstallments) {
+      return acc + loan.monthlyPayment;
+    }
+    return acc;
+  }, 0);
+
   const projectedTotal =
-    recurringEstimate + nextMonthInstallments + variableAverage + overdraftInterestEstimate;
+    recurringEstimate +
+    nextMonthInstallments +
+    nextMonthLoans +
+    variableAverage +
+    overdraftInterestEstimate;
 
   return {
     nextMonthLabel,
     recurringEstimate,
     nextMonthInstallments,
+    nextMonthLoans,
     variableAverage,
     overdraftInterestEstimate,
     projectedTotal,
