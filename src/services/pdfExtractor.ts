@@ -41,7 +41,11 @@ export async function extractTextFromPdfBuffer(arrayBuffer: ArrayBuffer): Promis
 
     for (const row of rows) {
       row.items.sort((a, b) => a.x - b.x);
-      const line = row.items.map((i) => i.text).join(' ').replace(/\s+/g, ' ').trim();
+      const line = row.items
+        .map((i) => i.text.replace(/\u00a0/g, ' '))
+        .join(' ')
+        .replace(/\s+/g, ' ')
+        .trim();
       if (line) {
         allLines.push(line);
       }
