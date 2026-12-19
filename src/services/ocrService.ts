@@ -312,7 +312,8 @@ export const parseTurkishAmount = (amountStr: string): number => {
 export const parseRawStatementText = (
   rawText: string,
   filter?: DateRangeFilter,
-  customRules?: CustomCategoryRule[]
+  customRules?: CustomCategoryRule[],
+  defaultAssignedTo: 'dudu' | 'bubu' = 'dudu'
 ): StatementParseResult => {
   const { bank, bankName } = detectBankFromText(rawText);
 
@@ -432,7 +433,7 @@ export const parseRawStatementText = (
             category: 'interest_fee',
             type: 'interest_fee',
             selected: true,
-            assignedTo: 'dudu',
+            assignedTo: defaultAssignedTo,
           });
         }
       }
@@ -489,7 +490,7 @@ export const parseRawStatementText = (
       category,
       type: isInterest ? 'interest_fee' : 'expense',
       selected: true,
-      assignedTo: isInterest ? 'dudu' : 'joint',
+      assignedTo: defaultAssignedTo,
     });
   }
 

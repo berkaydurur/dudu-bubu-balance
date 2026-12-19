@@ -16,6 +16,22 @@ const API_BASE_URL =
   'http://localhost:3001';
 
 const PAIR_CODE_STORAGE_KEY = 'dudu_bubu_pair_code';
+const AUTH_TOKEN_STORAGE_KEY = 'capacious_auth_token';
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  displayName: string;
+  partnerId: PartnerId;
+  coupleId: string;
+}
+
+export interface AuthResponse {
+  token: string;
+  expiresAt: string;
+  user: AuthUser;
+  profile: CoupleProfile;
+}
 
 export interface RateTier {
   label: string;
@@ -52,12 +68,39 @@ export interface SyncPayload {
 
 class ApiService {
   private pairCode = 'BUBU-7429';
+  private authToken: string | null = null;
+  private onUnauthorized: (() => void) | null = null;
 
   constructor() {
     try {
       if (typeof window !== 'undefined' && window.localStorage) {
         const saved = window.localStorage.getItem(PAIR_CODE_STORAGE_KEY);
         if (saved) this.pairCode = saved;
+        const savedToken = window.localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
+        if (savedToken) this.authToken = savedToken;
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  setOnUnauthorized(cb: (() => void) | null): void {
+    this.onUnauthorized = cb;
+  }
+
+  getToken(): string | null {
+    return this.authToken;
+  }
+
+  setToken(token: string | null): void {
+    this.authToken = token;
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        if (token) {
+          window.localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token);
+        } else {
+          window.localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+        }
       }
     } catch {
       // ignore storage errors
@@ -80,21 +123,80 @@ class ApiService {
   }
 
   private async request<T>(path: string, options: RequestInit = {}): Promise<T> {
+    const authHeaders: Record<string, string> = this.authToken
+      ? { Authorization: `Bearer ${this.authToken}` }
+      : {};
+
     const response = await fetch(`${API_BASE_URL}${path}`, {
       ...options,
       headers: {
         'Content-Type': 'application/json',
         'x-pair-code': this.pairCode,
+        ...authHeaders,
         ...(options.headers || {}),
       },
     });
 
+    if (response.status === 401 && !path.startsWith('/api/auth/login') && !path.startsWith('/api/auth/register')) {
+      this.setToken(null);
+      if (this.onUnauthorized) this.onUnauthorized();
+    }
+
     if (!response.ok) {
-      const errorText = await response.text().catch(() => '');
-      throw new Error(errorText || `API error: ${response.status}`);
+      let message = `API error: ${response.status}`;
+      try {
+        const errData = await response.json();
+        if (errData?.error) message = errData.error;
+      } catch {
+        const errorText = await response.text().catch(() => '');
+        if (errorText) message = errorText;
+      }
+      throw new Error(message);
     }
 
     return response.json() as Promise<T>;
+  }
+
+  async register(params: {
+    email: string;
+    password: string;
+    displayName: string;
+    partnerId: PartnerId;
+    pairCode?: string;
+  }): Promise<AuthResponse> {
+    const data = await this.request<AuthResponse>('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(params),
+    });
+    this.setToken(data.token);
+    this.setPairCode(data.profile.pairCode);
+    return data;
+  }
+
+  async login(email: string, password: string): Promise<AuthResponse> {
+    const data = await this.request<AuthResponse>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    });
+    this.setToken(data.token);
+    this.setPairCode(data.profile.pairCode);
+    return data;
+  }
+
+  async getMe(): Promise<{ user: AuthUser; profile: CoupleProfile }> {
+    return this.request<{ user: AuthUser; profile: CoupleProfile }>('/api/auth/me');
+  }
+
+  async logout(): Promise<void> {
+    try {
+      if (this.authToken) {
+        await this.request('/api/auth/logout', { method: 'POST' });
+      }
+    } catch {
+      // always clear local token
+    } finally {
+      this.setToken(null);
+    }
   }
 
   async sync(pairCodeOverride?: string): Promise<SyncPayload> {
@@ -135,6 +237,23 @@ class ApiService {
   async deleteTransaction(id: string): Promise<void> {
     await this.request(`/api/transactions/${encodeURIComponent(id)}`, {
       method: 'DELETE',
+    });
+  }
+
+  async batchDeleteTransactions(ids: string[]): Promise<void> {
+    await this.request('/api/transactions/batch-delete', {
+      method: 'POST',
+      body: JSON.stringify({ ids }),
+    });
+  }
+
+  async batchUpdateTransactions(
+    ids: string[],
+    updates: { paidBy?: PartnerId | 'joint'; category?: ExpenseCategory; categoryLabel?: string }
+  ): Promise<void> {
+    await this.request('/api/transactions/batch-update', {
+      method: 'POST',
+      body: JSON.stringify({ ids, ...updates }),
     });
   }
 

@@ -20,19 +20,25 @@ import { DuduIcon, BubuIcon } from './CustomIcons';
 interface Props {
   visible: boolean;
   profile: CoupleProfile;
+  userEmail?: string;
+  userName?: string;
   onClose: () => void;
   onUpdateProfile: (profile: CoupleProfile) => void;
   onSwitchPairCode?: (code: string) => void;
   onResetData: () => void;
+  onLogout?: () => void;
 }
 
 export const CoupleSyncModal: React.FC<Props> = ({
   visible,
   profile,
+  userEmail,
+  userName,
   onClose,
   onUpdateProfile,
   onSwitchPairCode,
   onResetData,
+  onLogout,
 }) => {
   const [partnerCodeInput, setPartnerCodeInput] = useState('');
   const [partner1Name, setPartner1Name] = useState(profile.partner1.name);
@@ -213,6 +219,18 @@ export const CoupleSyncModal: React.FC<Props> = ({
                 <Text style={[styles.backupBtnText, { color: Colors.expense }]}>Sıfırla</Text>
               </TouchableOpacity>
             </View>
+
+            {onLogout && (
+              <TouchableOpacity
+                style={[styles.backupBtn, { marginTop: 10, borderColor: Colors.textPrimary }]}
+                onPress={onLogout}
+              >
+                <Ionicons name="log-out-outline" size={15} color={Colors.textPrimary} />
+                <Text style={styles.backupBtnText}>
+                  Çıkış Yap{userName ? ` (${userName})` : userEmail ? ` (${userEmail})` : ''}
+                </Text>
+              </TouchableOpacity>
+            )}
           </View>
         </ScrollView>
       </View>

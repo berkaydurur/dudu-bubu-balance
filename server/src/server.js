@@ -1,6 +1,17 @@
 import http from 'node:http';
 import { pool, initDatabase, withTransaction } from './db.js';
 import { getTcmbInterestRates } from './ratesService.js';
+import {
+  checkAuthRateLimit,
+  clearAuthRateLimit,
+  createSession,
+  deleteSession,
+  generatePairCode,
+  getSessionFromRequest,
+  hashPassword,
+  mapPublicUser,
+  verifyPassword,
+} from './authService.js';
 
 const PORT = Number(process.env.PORT || 3001);
 const DEFAULT_PAIR_CODE = 'BUBU-7429';
@@ -10,7 +21,7 @@ function sendJson(res, statusCode, payload) {
     'Content-Type': 'application/json; charset=utf-8',
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, x-pair-code',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-pair-code',
   });
   res.end(JSON.stringify(payload));
 }
@@ -337,7 +348,155 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, rates);
     }
 
-    const couple = await getOrCreateCouple(pairCode);
+    const clientIp =
+      (req.headers['x-forwarded-for'] || '').toString().split(',')[0].trim() ||
+      req.socket?.remoteAddress ||
+      'unknown';
+
+    // --- Authentication Endpoints ---
+    if (req.method === 'POST' && pathname === '/api/auth/register') {
+      if (!checkAuthRateLimit(clientIp)) {
+        return sendJson(res, 429, { error: 'Çok fazla deneme. Lütfen biraz bekleyin.' });
+      }
+      const body = await readBody(req);
+      const email = String(body.email || '').trim().toLowerCase();
+      const password = String(body.password || '');
+      const displayName = String(body.displayName || '').trim();
+      const requestedPartner = body.partnerId === 'bubu' ? 'bubu' : 'dudu';
+      const requestedPairCode = String(body.pairCode || '').trim().toUpperCase();
+
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return sendJson(res, 400, { error: 'Geçerli bir e-posta adresi girin.' });
+      }
+      if (password.length < 6) {
+        return sendJson(res, 400, { error: 'Şifre en az 6 karakter olmalıdır.' });
+      }
+      if (!displayName || displayName.length < 2) {
+        return sendJson(res, 400, { error: 'Adınızı girin (en az 2 karakter).' });
+      }
+
+      const existingUser = await pool.query('SELECT id FROM users WHERE email = $1', [email]);
+      if (existingUser.rows.length > 0) {
+        return sendJson(res, 409, { error: 'Bu e-posta adresi zaten kayıtlı.' });
+      }
+
+      const passwordHash = hashPassword(password);
+      const userId = `usr-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+
+      const result = await withTransaction(async (client) => {
+        let coupleRow;
+        if (requestedPairCode) {
+          const found = await client.query('SELECT * FROM couples WHERE pair_code = $1', [
+            requestedPairCode,
+          ]);
+          if (found.rows.length === 0) {
+            throw new Error('PAIR_CODE_NOT_FOUND');
+          }
+          coupleRow = found.rows[0];
+        } else {
+          const newCoupleId = `couple-${Date.now()}`;
+          const newPairCode = generatePairCode();
+          const p1Name = requestedPartner === 'dudu' ? displayName : 'Partner 1';
+          const p2Name = requestedPartner === 'bubu' ? displayName : 'Partner 2';
+          const inserted = await client.query(
+            `INSERT INTO couples (id, pair_code, partner1_name, partner2_name)
+             VALUES ($1, $2, $3, $4)
+             RETURNING *`,
+            [newCoupleId, newPairCode, p1Name, p2Name]
+          );
+          coupleRow = inserted.rows[0];
+        }
+
+        const insertedUser = await client.query(
+          `INSERT INTO users (id, couple_id, email, password_hash, display_name, partner_id)
+           VALUES ($1, $2, $3, $4, $5, $6)
+           RETURNING id, couple_id, email, display_name, partner_id`,
+          [userId, coupleRow.id, email, passwordHash, displayName, requestedPartner]
+        );
+
+        return { userRow: insertedUser.rows[0], coupleRow };
+      }).catch((err) => {
+        if (err.message === 'PAIR_CODE_NOT_FOUND') {
+          return { error: 'Girilen eşleştirme kodu bulunamadı.' };
+        }
+        throw err;
+      });
+
+      if (result.error) {
+        return sendJson(res, 404, { error: result.error });
+      }
+
+      clearAuthRateLimit(clientIp);
+      const session = await createSession(result.userRow.id, result.coupleRow.id);
+      return sendJson(res, 201, {
+        token: session.token,
+        expiresAt: session.expiresAt,
+        user: mapPublicUser(result.userRow),
+        profile: mapCoupleRow(result.coupleRow),
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/auth/login') {
+      if (!checkAuthRateLimit(clientIp)) {
+        return sendJson(res, 429, { error: 'Çok fazla deneme. Lütfen biraz bekleyin.' });
+      }
+      const body = await readBody(req);
+      const email = String(body.email || '').trim().toLowerCase();
+      const password = String(body.password || '');
+
+      if (!email || !password) {
+        return sendJson(res, 400, { error: 'E-posta ve şifre gereklidir.' });
+      }
+
+      const userRes = await pool.query(
+        `SELECT u.id, u.couple_id, u.email, u.password_hash, u.display_name, u.partner_id
+         FROM users u
+         WHERE u.email = $1`,
+        [email]
+      );
+      if (userRes.rows.length === 0 || !verifyPassword(password, userRes.rows[0].password_hash)) {
+        return sendJson(res, 401, { error: 'E-posta veya şifre hatalı.' });
+      }
+
+      const userRow = userRes.rows[0];
+      const coupleRes = await pool.query('SELECT * FROM couples WHERE id = $1', [userRow.couple_id]);
+      if (coupleRes.rows.length === 0) {
+        return sendJson(res, 404, { error: 'Hesaba bağlı bütçe bulunamadı.' });
+      }
+
+      clearAuthRateLimit(clientIp);
+      const session = await createSession(userRow.id, userRow.couple_id);
+      return sendJson(res, 200, {
+        token: session.token,
+        expiresAt: session.expiresAt,
+        user: mapPublicUser(userRow),
+        profile: mapCoupleRow(coupleRes.rows[0]),
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/auth/logout') {
+      const authHeader = req.headers.authorization || '';
+      const rawToken = typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+        ? authHeader.slice(7).trim()
+        : '';
+      await deleteSession(rawToken);
+      return sendJson(res, 200, { ok: true });
+    }
+
+    // Require valid authenticated session for all remaining /api/* endpoints
+    const sessionRow = await getSessionFromRequest(req);
+    if (!sessionRow) {
+      return sendJson(res, 401, { error: 'Oturum gerekli. Lütfen giriş yapın.' });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/auth/me') {
+      return sendJson(res, 200, {
+        user: mapPublicUser(sessionRow),
+        profile: mapCoupleRow(sessionRow),
+      });
+    }
+
+    const couple = sessionRow;
 
     if (req.method === 'GET' && pathname === '/api/sync') {
       const [cardsRes, txRes, goalsRes, historyRes, catBudgetsRes, settlementsRes, overdraftRes, loansRes] = await Promise.all([
@@ -402,6 +561,73 @@ const server = http.createServer(async (req, res) => {
         }
       });
       return sendJson(res, 201, { ok: true, count: list.length });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/transactions/batch-delete') {
+      const body = await readBody(req);
+      const ids = Array.isArray(body.ids) ? body.ids.filter((id) => typeof id === 'string' && id) : [];
+      if (ids.length === 0) {
+        return sendJson(res, 400, { error: 'Silinecek işlem seçilmedi.' });
+      }
+      await withTransaction(async (client) => {
+        const oldRes = await client.query(
+          'SELECT id, card_id, type, amount FROM transactions WHERE couple_id = $1 AND id = ANY($2::text[])',
+          [couple.id, ids]
+        );
+        for (const old of oldRes.rows) {
+          if (old.card_id && (old.type === 'expense' || old.type === 'interest_fee')) {
+            await client.query(
+              'UPDATE cards SET current_debt = GREATEST(0, current_debt - $1) WHERE id = $2 AND couple_id = $3',
+              [Number(old.amount), old.card_id, couple.id]
+            );
+          }
+        }
+        await client.query(
+          'DELETE FROM transactions WHERE couple_id = $1 AND id = ANY($2::text[])',
+          [couple.id, ids]
+        );
+      });
+      return sendJson(res, 200, { ok: true, deletedCount: ids.length });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/transactions/batch-update') {
+      const body = await readBody(req);
+      const ids = Array.isArray(body.ids) ? body.ids.filter((id) => typeof id === 'string' && id) : [];
+      const paidBy = body.paidBy; // 'dudu' | 'bubu' | 'joint'
+      const category = body.category;
+      const categoryLabel = body.categoryLabel;
+
+      if (ids.length === 0) {
+        return sendJson(res, 400, { error: 'Güncellenecek işlem seçilmedi.' });
+      }
+
+      await withTransaction(async (client) => {
+        if (paidBy === 'dudu' || paidBy === 'bubu' || paidBy === 'joint') {
+          const splitType = paidBy === 'joint' ? 'equal' : paidBy === 'dudu' ? 'dudu_100' : 'bubu_100';
+          await client.query(
+            `UPDATE transactions
+             SET paid_by = $1,
+                 split_type = $2,
+                 dudu_amount = CASE WHEN $1 = 'joint' THEN amount / 2 WHEN $1 = 'dudu' THEN amount ELSE 0 END,
+                 bubu_amount = CASE WHEN $1 = 'joint' THEN amount / 2 WHEN $1 = 'bubu' THEN amount ELSE 0 END
+             WHERE couple_id = $3 AND id = ANY($4::text[])`,
+            [paidBy, splitType, couple.id, ids]
+          );
+        }
+        if (category && typeof category === 'string') {
+          await client.query(
+            `UPDATE transactions
+             SET category = $1,
+                 category_label = COALESCE($2, category_label),
+                 is_interest_or_fee = ($1 = 'interest_fee'),
+                 type = CASE WHEN $1 = 'interest_fee' THEN 'interest_fee' WHEN type = 'interest_fee' THEN 'expense' ELSE type END
+             WHERE couple_id = $3 AND id = ANY($4::text[])`,
+            [category, categoryLabel || null, couple.id, ids]
+          );
+        }
+      });
+
+      return sendJson(res, 200, { ok: true, updatedCount: ids.length });
     }
 
     if (req.method === 'PUT' && pathname.startsWith('/api/transactions/')) {

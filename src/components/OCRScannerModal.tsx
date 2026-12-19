@@ -39,6 +39,7 @@ interface Props {
   visible: boolean;
   cards: CardItem[];
   preselectedCard?: CardItem | null;
+  currentUserPartnerId?: PartnerId;
   onClose: () => void;
   onImportTransactions: (transactions: Transaction[]) => void;
 }
@@ -61,6 +62,7 @@ export const OCRScannerModal: React.FC<Props> = ({
   visible,
   cards,
   preselectedCard,
+  currentUserPartnerId = 'dudu',
   onClose,
   onImportTransactions,
 }) => {
@@ -112,23 +114,32 @@ export const OCRScannerModal: React.FC<Props> = ({
       setStartDate(template.startDate);
       setEndDate(template.endDate);
       setParseResult(template);
-      setItems(applyRulesToItems(template.items.map((i) => ({ ...i, selected: true })), customRules));
+      setItems(
+        applyRulesToItems(
+          template.items.map((i) => ({
+            ...i,
+            selected: true,
+            assignedTo: currentUserPartnerId,
+          })),
+          customRules
+        )
+      );
     }
   };
 
   const handleApplyFilter = () => {
-    const res = parseRawStatementText(statementText, { startDate, endDate }, customRules);
+    const res = parseRawStatementText(statementText, { startDate, endDate }, customRules, currentUserPartnerId);
     setParseResult(res);
-    setItems(res.items.map((i) => ({ ...i, selected: true })));
+    setItems(res.items.map((i) => ({ ...i, selected: true, assignedTo: currentUserPartnerId })));
   };
 
   const handleParseTextAutoRange = (text: string, sourceLabel?: string) => {
     // Parse WITHOUT date filter first so real PDF transactions from any month are never hidden
-    const res = parseRawStatementText(text, undefined, customRules);
+    const res = parseRawStatementText(text, undefined, customRules, currentUserPartnerId);
     setParseResult(res);
     setStartDate(res.startDate);
     setEndDate(res.endDate);
-    setItems(res.items.map((i) => ({ ...i, selected: true })));
+    setItems(res.items.map((i) => ({ ...i, selected: true, assignedTo: currentUserPartnerId })));
     if (res.items.length === 0) {
       setShowRawInput(true);
       Alert.alert(
@@ -217,6 +228,12 @@ export const OCRScannerModal: React.FC<Props> = ({
   const handleChangeAssignment = (id: string, assignedTo: PartnerId | 'joint') => {
     setItems((prev) =>
       prev.map((i) => (i.id === id ? { ...i, assignedTo } : i))
+    );
+  };
+
+  const handleAssignAllSelected = (assignedTo: PartnerId | 'joint') => {
+    setItems((prev) =>
+      prev.map((i) => (i.selected ? { ...i, assignedTo } : i))
     );
   };
 
@@ -538,6 +555,39 @@ export const OCRScannerModal: React.FC<Props> = ({
                     ))}
                   </View>
                 )}
+              </View>
+            )}
+
+            {/* Quick Bulk Owner Assignment */}
+            {items.length > 0 && (
+              <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+                <Text style={{ fontSize: 11, fontWeight: '600', color: Colors.textSecondary }}>
+                  Seçililere ata:
+                </Text>
+                {(
+                  [
+                    { key: currentUserPartnerId, label: 'Ben' },
+                    { key: 'dudu', label: 'Berkay' },
+                    { key: 'bubu', label: 'Sultan' },
+                    { key: 'joint', label: 'Ortak' },
+                  ] as { key: PartnerId | 'joint'; label: string }[]
+                )
+                  .filter((opt, idx, arr) => arr.findIndex((x) => x.key === opt.key) === idx)
+                  .map((opt) => (
+                    <TouchableOpacity
+                      key={opt.key}
+                      style={[
+                        styles.whoBtn,
+                        { paddingHorizontal: 9, paddingVertical: 5 },
+                      ]}
+                      onPress={() => handleAssignAllSelected(opt.key)}
+                    >
+                      <PartnerVectorIcon partner={opt.key} size={11} />
+                      <Text style={{ fontSize: 11, fontWeight: '600', color: Colors.textPrimary }}>
+                        {opt.label}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
               </View>
             )}
 

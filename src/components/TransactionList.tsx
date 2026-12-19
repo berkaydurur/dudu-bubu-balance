@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView, TextInput, Alert, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors, Shadows } from '../constants/theme';
-import { CardItem, Transaction } from '../types';
+import { CardItem, PartnerId, Transaction } from '../types';
 import { exportTransactionsToCSV, formatCurrency } from '../services/budgetService';
 import { DuduIcon, BubuIcon, PartnerVectorIcon, CoupleTrackIcon } from './CustomIcons';
 
@@ -11,6 +11,8 @@ interface Props {
   cards: CardItem[];
   onAddTransaction: () => void;
   onSelectTransaction?: (tx: Transaction) => void;
+  onBatchDeleteTransactions?: (ids: string[]) => void;
+  onBatchUpdateOwner?: (ids: string[], paidBy: PartnerId | 'joint') => void;
 }
 
 export const TransactionList: React.FC<Props> = ({
@@ -18,11 +20,15 @@ export const TransactionList: React.FC<Props> = ({
   cards,
   onAddTransaction,
   onSelectTransaction,
+  onBatchDeleteTransactions,
+  onBatchUpdateOwner,
 }) => {
   const [activeFilter, setActiveFilter] = useState<
     'all' | 'expense' | 'income' | 'interest' | 'recurring' | 'dudu' | 'bubu'
   >('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   const getCardInfo = (cardId?: string) => {
     if (!cardId) return null;
@@ -47,6 +53,57 @@ export const TransactionList: React.FC<Props> = ({
 
     return true;
   });
+
+  const toggleSelectionMode = () => {
+    setSelectionMode((prev) => {
+      if (prev) setSelectedIds([]);
+      return !prev;
+    });
+  };
+
+  const toggleItemSelected = (id: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const handleToggleSelectAllVisible = () => {
+    const visibleIds = filtered.map((t) => t.id);
+    const allSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedIds.includes(id));
+    setSelectedIds(allSelected ? [] : visibleIds);
+  };
+
+  const handleBulkDelete = () => {
+    if (selectedIds.length === 0 || !onBatchDeleteTransactions) return;
+    const msg = `${selectedIds.length} işlem kalıcı olarak silinecek. Emin misiniz?`;
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      if (window.confirm(msg)) {
+        onBatchDeleteTransactions(selectedIds);
+        setSelectedIds([]);
+        setSelectionMode(false);
+      }
+      return;
+    }
+    Alert.alert('Toplu Silme', msg, [
+      { text: 'İptal', style: 'cancel' },
+      {
+        text: 'Sil',
+        style: 'destructive',
+        onPress: () => {
+          onBatchDeleteTransactions(selectedIds);
+          setSelectedIds([]);
+          setSelectionMode(false);
+        },
+      },
+    ]);
+  };
+
+  const handleBulkAssign = (owner: PartnerId | 'joint') => {
+    if (selectedIds.length === 0 || !onBatchUpdateOwner) return;
+    onBatchUpdateOwner(selectedIds, owner);
+    setSelectedIds([]);
+    setSelectionMode(false);
+  };
 
   const handleExportCSV = () => {
     if (filtered.length === 0) {
@@ -110,6 +167,22 @@ export const TransactionList: React.FC<Props> = ({
         </View>
 
         <View style={styles.headerActions}>
+          {(onBatchDeleteTransactions || onBatchUpdateOwner) && filtered.length > 0 && (
+            <TouchableOpacity
+              style={[styles.csvBtn, selectionMode && styles.selectBtnActive]}
+              onPress={toggleSelectionMode}
+              activeOpacity={0.7}
+            >
+              <Ionicons
+                name={selectionMode ? 'close-outline' : 'checkbox-outline'}
+                size={14}
+                color={selectionMode ? '#FFFFFF' : Colors.textSecondary}
+              />
+              <Text style={[styles.csvBtnText, selectionMode && { color: '#FFFFFF' }]}>
+                {selectionMode ? 'İptal' : 'Seç'}
+              </Text>
+            </TouchableOpacity>
+          )}
           <TouchableOpacity style={styles.csvBtn} onPress={handleExportCSV} activeOpacity={0.7}>
             <Ionicons name="download-outline" size={14} color={Colors.textSecondary} />
             <Text style={styles.csvBtnText}>CSV</Text>
@@ -216,6 +289,69 @@ export const TransactionList: React.FC<Props> = ({
         </TouchableOpacity>
       </ScrollView>
 
+      {/* Bulk Action Bar */}
+      {selectionMode && (
+        <View style={styles.bulkBar}>
+          <View style={styles.bulkTopRow}>
+            <TouchableOpacity style={styles.bulkSelectAllBtn} onPress={handleToggleSelectAllVisible}>
+              <Ionicons
+                name={
+                  filtered.length > 0 && filtered.every((t) => selectedIds.includes(t.id))
+                    ? 'checkbox'
+                    : 'square-outline'
+                }
+                size={16}
+                color={Colors.textPrimary}
+              />
+              <Text style={styles.bulkSelectAllText}>
+                {filtered.length > 0 && filtered.every((t) => selectedIds.includes(t.id))
+                  ? 'Seçimi Temizle'
+                  : 'Tümünü Seç'}
+              </Text>
+            </TouchableOpacity>
+            <Text style={styles.bulkCountText}>{selectedIds.length} seçili</Text>
+          </View>
+
+          <View style={styles.bulkActionsRow}>
+            {onBatchUpdateOwner && (
+              <>
+                <TouchableOpacity
+                  style={styles.bulkOwnerBtn}
+                  onPress={() => handleBulkAssign('dudu')}
+                  disabled={selectedIds.length === 0}
+                >
+                  <Text style={styles.bulkOwnerBtnText}>Berkay</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.bulkOwnerBtn}
+                  onPress={() => handleBulkAssign('bubu')}
+                  disabled={selectedIds.length === 0}
+                >
+                  <Text style={styles.bulkOwnerBtnText}>Sultan</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.bulkOwnerBtn}
+                  onPress={() => handleBulkAssign('joint')}
+                  disabled={selectedIds.length === 0}
+                >
+                  <Text style={styles.bulkOwnerBtnText}>Ortak</Text>
+                </TouchableOpacity>
+              </>
+            )}
+            {onBatchDeleteTransactions && (
+              <TouchableOpacity
+                style={[styles.bulkDeleteBtn, selectedIds.length === 0 && { opacity: 0.45 }]}
+                onPress={handleBulkDelete}
+                disabled={selectedIds.length === 0}
+              >
+                <Ionicons name="trash-outline" size={13} color="#FFFFFF" />
+                <Text style={styles.bulkDeleteBtnText}>Sil</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        </View>
+      )}
+
       {/* Transactions List */}
       <View style={styles.listContainer}>
         {filtered.length === 0 ? (
@@ -231,15 +367,30 @@ export const TransactionList: React.FC<Props> = ({
             const isIncome = tx.type === 'income';
             const isSavings = tx.type === 'savings';
             const hasInstallments = (tx.installmentCount || 1) > 1;
+            const isSelected = selectedIds.includes(tx.id);
 
             return (
               <TouchableOpacity
                 key={tx.id}
-                style={[styles.itemCard, Shadows.soft]}
+                style={[styles.itemCard, Shadows.soft, selectionMode && isSelected && styles.itemCardSelected]}
                 activeOpacity={0.78}
-                onPress={() => onSelectTransaction?.(tx)}
+                onPress={() => {
+                  if (selectionMode) {
+                    toggleItemSelected(tx.id);
+                  } else {
+                    onSelectTransaction?.(tx);
+                  }
+                }}
               >
                 <View style={styles.itemLeft}>
+                  {selectionMode && (
+                    <Ionicons
+                      name={isSelected ? 'checkbox' : 'square-outline'}
+                      size={19}
+                      color={isSelected ? Colors.textPrimary : Colors.textMuted}
+                      style={{ marginRight: 2 }}
+                    />
+                  )}
                   <View
                     style={[
                       styles.iconWrapper,
@@ -653,5 +804,76 @@ const styles = StyleSheet.create({
     color: Colors.textMuted,
     marginTop: 4,
     textAlign: 'center',
+  },
+  selectBtnActive: {
+    backgroundColor: Colors.textPrimary,
+    borderColor: Colors.textPrimary,
+  },
+  itemCardSelected: {
+    borderColor: Colors.textPrimary,
+    backgroundColor: '#F3F1EC',
+  },
+  bulkBar: {
+    backgroundColor: Colors.card,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    padding: 10,
+    marginBottom: 10,
+    gap: 8,
+  },
+  bulkTopRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  bulkSelectAllBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  bulkSelectAllText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+  },
+  bulkCountText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: Colors.textSecondary,
+  },
+  bulkActionsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    alignItems: 'center',
+  },
+  bulkOwnerBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: Colors.cardSubtle,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  bulkOwnerBtnText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+  },
+  bulkDeleteBtn: {
+    marginLeft: 'auto',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: Colors.expense,
+  },
+  bulkDeleteBtnText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
 });

@@ -23,12 +23,13 @@ import {
   ExpenseCategory,
   LoanItem,
   OverdraftAccount,
+  PartnerId,
   PeriodMode,
   SavingsGoal,
   SettlementRecord,
   Transaction,
 } from './src/types';
-import { apiService } from './src/services/apiService';
+import { apiService, AuthResponse, AuthUser } from './src/services/apiService';
 import {
   calculateCoupleSummary,
   calculateNextMonthForecast,
@@ -55,6 +56,7 @@ import { OverdraftSection } from './src/components/OverdraftSection';
 import { AddOverdraftModal } from './src/components/AddOverdraftModal';
 import { LoanSection } from './src/components/LoanSection';
 import { AddLoanModal } from './src/components/AddLoanModal';
+import { AuthScreen } from './src/components/AuthScreen';
 
 const fallbackProfile: CoupleProfile = {
   id: 'couple-1',
@@ -81,6 +83,8 @@ const fallbackProfile: CoupleProfile = {
 };
 
 export default function App() {
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [isAuthChecking, setIsAuthChecking] = useState<boolean>(true);
   const [profile, setProfile] = useState<CoupleProfile>(fallbackProfile);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [cards, setCards] = useState<CardItem[]>([]);
@@ -292,15 +296,80 @@ export default function App() {
       setLoans(data.loans || []);
     } catch (err: any) {
       console.error('PostgreSQL sync error:', err);
-      setDbError('Veritabanı sunucusuna bağlanılamadı (localhost:3001).');
+      setDbError('Veritabanı sunucusuna bağlanılamadı.');
     } finally {
       setIsLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    loadFromPostgres();
+    apiService.setOnUnauthorized(() => {
+      setAuthUser(null);
+      setTransactions([]);
+      setCards([]);
+      setGoals([]);
+      setOverdraftAccounts([]);
+      setLoans([]);
+    });
+
+    const bootstrapAuth = async () => {
+      try {
+        if (!apiService.getToken()) {
+          setIsAuthChecking(false);
+          setIsLoading(false);
+          return;
+        }
+        const me = await apiService.getMe();
+        setAuthUser(me.user);
+        setProfile(me.profile);
+        await loadFromPostgres();
+      } catch {
+        apiService.setToken(null);
+        setAuthUser(null);
+        setIsLoading(false);
+      } finally {
+        setIsAuthChecking(false);
+      }
+    };
+
+    bootstrapAuth();
   }, [loadFromPostgres]);
+
+  const handleAuthenticated = async (auth: AuthResponse) => {
+    setAuthUser(auth.user);
+    setProfile(auth.profile);
+    setIsLoading(true);
+    await loadFromPostgres();
+  };
+
+  const handleLogout = async () => {
+    await apiService.logout();
+    setAuthUser(null);
+    setIsSyncVisible(false);
+    setTransactions([]);
+    setCards([]);
+    setGoals([]);
+    setOverdraftAccounts([]);
+    setLoans([]);
+  };
+
+  const handleBatchDeleteTransactions = async (ids: string[]) => {
+    try {
+      await apiService.batchDeleteTransactions(ids);
+      await loadFromPostgres();
+    } catch (err: any) {
+      Alert.alert('Hata', err?.message || 'Seçili işlemler silinemedi.');
+    }
+  };
+
+  const handleBatchUpdateOwner = async (ids: string[], paidBy: PartnerId | 'joint') => {
+    try {
+      await apiService.batchUpdateTransactions(ids, { paidBy });
+      await loadFromPostgres();
+    } catch (err: any) {
+      Alert.alert('Hata', err?.message || 'Seçili işlemler güncellenemedi.');
+    }
+  };
 
   // Period filtering
   const salaryDay = profile.salaryDay || 1;
@@ -541,6 +610,19 @@ export default function App() {
     );
   };
 
+  if (isAuthChecking) {
+    return (
+      <SafeAreaView style={styles.loadingScreen}>
+        <ActivityIndicator size="large" color={Colors.textPrimary} />
+        <Text style={styles.loadingText}>Oturum kontrol ediliyor...</Text>
+      </SafeAreaView>
+    );
+  }
+
+  if (!authUser) {
+    return <AuthScreen onAuthenticated={handleAuthenticated} />;
+  }
+
   if (isLoading) {
     return (
       <SafeAreaView style={styles.loadingScreen}>
@@ -732,6 +814,8 @@ export default function App() {
                 setEditingTx(tx);
                 setIsAddTxVisible(true);
               }}
+              onBatchDeleteTransactions={handleBatchDeleteTransactions}
+              onBatchUpdateOwner={handleBatchUpdateOwner}
             />
           </ScrollView>
         )}
@@ -784,6 +868,8 @@ export default function App() {
                   setEditingTx(tx);
                   setIsAddTxVisible(true);
                 }}
+                onBatchDeleteTransactions={handleBatchDeleteTransactions}
+                onBatchUpdateOwner={handleBatchUpdateOwner}
               />
             </View>
           </ScrollView>
@@ -812,6 +898,8 @@ export default function App() {
                   setEditingTx(tx);
                   setIsAddTxVisible(true);
                 }}
+                onBatchDeleteTransactions={handleBatchDeleteTransactions}
+                onBatchUpdateOwner={handleBatchUpdateOwner}
               />
             </View>
           </ScrollView>
@@ -887,7 +975,7 @@ export default function App() {
           );
         })}
         <Text style={styles.versionText} numberOfLines={1}>
-          v1.1.0
+          v1.2.0
         </Text>
       </View>
 
@@ -895,6 +983,7 @@ export default function App() {
         visible={isOCRVisible}
         cards={cards}
         preselectedCard={preselectedCardForOCR}
+        currentUserPartnerId={authUser.partnerId}
         onClose={() => setIsOCRVisible(false)}
         onImportTransactions={handleImportOCRTransactions}
       />
@@ -921,10 +1010,13 @@ export default function App() {
       <CoupleSyncModal
         visible={isSyncVisible}
         profile={profile}
+        userEmail={authUser.email}
+        userName={authUser.displayName}
         onClose={() => setIsSyncVisible(false)}
         onUpdateProfile={handleUpdateProfile}
         onSwitchPairCode={(code) => loadFromPostgres(code)}
         onResetData={handleResetData}
+        onLogout={handleLogout}
       />
 
       <AddSavingsModal

@@ -152,6 +152,29 @@ CREATE INDEX IF NOT EXISTS idx_settlements_couple ON settlements(couple_id, sett
 CREATE INDEX IF NOT EXISTS idx_overdraft_couple ON overdraft_accounts(couple_id);
 CREATE INDEX IF NOT EXISTS idx_loans_couple ON loans(couple_id);
 
+-- Authentication tables (zero-dependency scrypt + DB-backed opaque sessions)
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  couple_id TEXT NOT NULL REFERENCES couples(id) ON DELETE CASCADE,
+  email TEXT UNIQUE NOT NULL,
+  password_hash TEXT NOT NULL,
+  display_name TEXT NOT NULL,
+  partner_id TEXT NOT NULL CHECK (partner_id IN ('dudu', 'bubu')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  couple_id TEXT NOT NULL REFERENCES couples(id) ON DELETE CASCADE,
+  expires_at TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_users_couple ON users(couple_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
+
 -- Seed default empty couple profile for Berkay & Sultan (no mock transactions/cards/goals)
 INSERT INTO couples (id, pair_code, partner1_name, partner2_name, couple_since, currency, monthly_budget, salary_day)
 VALUES ('couple-1', 'BUBU-7429', 'Berkay', 'Sultan', '2023-11-18', '₺', 60000, 1)
