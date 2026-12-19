@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -13,10 +13,24 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors, Shadows } from '../constants/theme';
-import { BankType, CardItem, ParsedStatementItem, PartnerId, StatementParseResult, Transaction } from '../types';
+import {
+  BankType,
+  CardItem,
+  ExpenseCategory,
+  ParsedStatementItem,
+  PartnerId,
+  StatementParseResult,
+  Transaction,
+} from '../types';
 import { sampleBankStatements } from '../constants/mockData';
-import { parseRawStatementText } from '../services/ocrService';
-import { formatCurrency } from '../services/budgetService';
+import {
+  categorizeDescription,
+  CustomCategoryRule,
+  getCustomCategoryRules,
+  parseRawStatementText,
+  saveCustomCategoryRules,
+} from '../services/ocrService';
+import { CATEGORY_META, formatCurrency } from '../services/budgetService';
 import { MascotImages } from './DuduBubuMascots';
 import { BankVectorIcon, PartnerVectorIcon } from './CustomIcons';
 
@@ -28,9 +42,24 @@ interface Props {
   onImportTransactions: (transactions: Transaction[]) => void;
 }
 
+const OCR_CATEGORIES: { key: ExpenseCategory; label: string }[] = [
+  { key: 'market', label: 'Market' },
+  { key: 'dining', label: 'Yeme-İçme' },
+  { key: 'shopping', label: 'Alışveriş' },
+  { key: 'bills', label: 'Faturalar' },
+  { key: 'home_rent', label: 'Kira & Ev' },
+  { key: 'transport', label: 'Ulaşım' },
+  { key: 'health', label: 'Sağlık' },
+  { key: 'entertainment', label: 'Eğlence' },
+  { key: 'travel', label: 'Seyahat' },
+  { key: 'interest_fee', label: 'Faiz/Masraf' },
+  { key: 'other', label: 'Diğer' },
+];
+
 export const OCRScannerModal: React.FC<Props> = ({
   visible,
   cards,
+  preselectedCard,
   onClose,
   onImportTransactions,
 }) => {
@@ -40,13 +69,61 @@ export const OCRScannerModal: React.FC<Props> = ({
   const [endDate, setEndDate] = useState<string>('2026-10-15');
   const [parseResult, setParseResult] = useState<StatementParseResult>(sampleBankStatements.garanti);
   const [items, setItems] = useState<ParsedStatementItem[]>(sampleBankStatements.garanti.items);
-  const [selectedCardId] = useState<string>(cards[0]?.id || '');
+  const [selectedCardId, setSelectedCardId] = useState<string>(preselectedCard?.id || cards[0]?.id || '');
   const [showRawInput, setShowRawInput] = useState<boolean>(false);
+
+  // Category & custom keyword rules state
+  const [editingItemCategoryId, setEditingItemCategoryId] = useState<string | null>(null);
+  const [showRulesBox, setShowRulesBox] = useState<boolean>(false);
+  const [customRules, setCustomRules] = useState<CustomCategoryRule[]>([]);
+  const [newRuleKeyword, setNewRuleKeyword] = useState<string>('');
+  const [newRuleCategory, setNewRuleCategory] = useState<ExpenseCategory>('market');
+
+  useEffect(() => {
+    if (visible) {
+      setCustomRules(getCustomCategoryRules());
+      setSelectedCardId(preselectedCard?.id || cards[0]?.id || '');
+    }
+  }, [visible, preselectedCard, cards]);
+
+  const applyRulesToItems = (list: ParsedStatementItem[], rules: CustomCategoryRule[]): ParsedStatementItem[] => {
+    return list.map((item) => {
+      const { category, isInterest } = categorizeDescription(item.description, rules);
+      const nextType: ParsedStatementItem['type'] = isInterest
+        ? 'interest_fee'
+        : item.type === 'payment'
+        ? 'payment'
+        : 'expense';
+      return {
+        ...item,
+        category,
+        type: nextType,
+      };
+    });
+  };
+
+  const handleSelectSampleBank = (bankKey: string) => {
+    setSelectedBankKey(bankKey);
+    const template = sampleBankStatements[bankKey];
+    if (template) {
+      setStatementText(template.rawTextPreview || '');
+      setStartDate(template.startDate);
+      setEndDate(template.endDate);
+      setParseResult(template);
+      setItems(applyRulesToItems(template.items.map((i) => ({ ...i, selected: true })), customRules));
+    }
+  };
+
+  const handleApplyFilter = () => {
+    const res = parseRawStatementText(statementText, { startDate, endDate }, customRules);
+    setParseResult(res);
+    setItems(res.items.map((i) => ({ ...i, selected: true })));
+  };
 
   const handleUploadFile = () => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') {
       setShowRawInput(true);
-      Alert.alert('Bilgi', 'Ekstre metnini aşağıdaki alana yapıştırıp Tarat butonuna basabilirsiniz.');
+      Alert.alert('Bilgi', 'Ekstre metnini aşağıdaki alana yapıştırıp Ayrıştır butonuna basabilirsiniz.');
       return;
     }
 
@@ -59,7 +136,6 @@ export const OCRScannerModal: React.FC<Props> = ({
       try {
         const buffer = await file.arrayBuffer();
         let text = new TextDecoder('utf-8').decode(buffer);
-        // Basic readable text extraction if PDF binary
         if (file.name.toLowerCase().endsWith('.pdf')) {
           const matches = text.match(/\(([^()]{3,})\)/g);
           if (matches && matches.length > 0) {
@@ -68,7 +144,7 @@ export const OCRScannerModal: React.FC<Props> = ({
         }
         setStatementText(text);
         setShowRawInput(true);
-        const res = parseRawStatementText(text, { startDate, endDate });
+        const res = parseRawStatementText(text, { startDate, endDate }, customRules);
         setParseResult(res);
         setItems(res.items.map((i) => ({ ...i, selected: true })));
         Alert.alert('Dosya Okundu', `${file.name} içerisinden ${res.items.length} kalem ayrıştırıldı.`);
@@ -79,22 +155,26 @@ export const OCRScannerModal: React.FC<Props> = ({
     input.click();
   };
 
-  const handleSelectSampleBank = (bankKey: string) => {
-    setSelectedBankKey(bankKey);
-    const template = sampleBankStatements[bankKey];
-    if (template) {
-      setStatementText(template.rawTextPreview || '');
-      setStartDate(template.startDate);
-      setEndDate(template.endDate);
-      setParseResult(template);
-      setItems(template.items.map((i) => ({ ...i, selected: true })));
-    }
+  const handleAddRule = () => {
+    const keyword = newRuleKeyword.trim();
+    if (!keyword) return;
+    const rule: CustomCategoryRule = {
+      id: `rule-${Date.now()}`,
+      keyword,
+      category: newRuleCategory,
+    };
+    const updated = [rule, ...customRules];
+    setCustomRules(updated);
+    saveCustomCategoryRules(updated);
+    setItems((prev) => applyRulesToItems(prev, updated));
+    setNewRuleKeyword('');
   };
 
-  const handleApplyFilter = () => {
-    const res = parseRawStatementText(statementText, { startDate, endDate });
-    setParseResult(res);
-    setItems(res.items.map((i) => ({ ...i, selected: true })));
+  const handleDeleteRule = (id: string) => {
+    const updated = customRules.filter((r) => r.id !== id);
+    setCustomRules(updated);
+    saveCustomCategoryRules(updated);
+    setItems((prev) => applyRulesToItems(prev, updated));
   };
 
   const handleToggleItem = (id: string) => {
@@ -113,6 +193,21 @@ export const OCRScannerModal: React.FC<Props> = ({
     );
   };
 
+  const handleChangeItemCategory = (id: string, category: ExpenseCategory) => {
+    setItems((prev) =>
+      prev.map((i) =>
+        i.id === id
+          ? {
+              ...i,
+              category,
+              type: category === 'interest_fee' ? 'interest_fee' : 'expense',
+            }
+          : i
+      )
+    );
+    setEditingItemCategoryId(null);
+  };
+
   const handleConfirmImport = () => {
     const selectedItems = items.filter((i) => i.selected);
     if (selectedItems.length === 0) {
@@ -121,7 +216,7 @@ export const OCRScannerModal: React.FC<Props> = ({
     }
 
     const newTransactions: Transaction[] = selectedItems.map((item) => {
-      const isInterest = item.type === 'interest_fee';
+      const isInterest = item.type === 'interest_fee' || item.category === 'interest_fee';
 
       let duduAmount = item.amount / 2;
       let bubuAmount = item.amount / 2;
@@ -138,22 +233,22 @@ export const OCRScannerModal: React.FC<Props> = ({
       }
 
       return {
-        id: `imported-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`,
+        id: `imported-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         title: item.description,
         amount: item.amount,
         type: isInterest ? 'interest_fee' : 'expense',
         category: item.category,
-        categoryLabel: isInterest ? 'Faiz & Finansal Gider' : item.category,
+        categoryLabel: CATEGORY_META[item.category]?.label || item.category,
         paidBy: item.assignedTo,
         split: {
           type: splitType,
           duduAmount,
           bubuAmount,
         },
-        cardId: selectedCardId,
+        cardId: selectedCardId || undefined,
         date: item.date,
         isInterestOrFee: isInterest,
-        note: `OCR Ekstre (${parseResult.bankName})`,
+        note: `Ekstre (${parseResult.bankName})`,
       };
     });
 
@@ -175,63 +270,10 @@ export const OCRScannerModal: React.FC<Props> = ({
         <View style={styles.header}>
           <View style={styles.headerTitleRow}>
             <Image source={MascotImages.cards} style={styles.headerMascot} />
-            <View>
-              <Text style={styles.headerTitle}>Ekstre OCR & Tarayıcı</Text>
-              <Text style={styles.headerSub}>Tarih aralığına göre harcama ve faiz ayrıştırıcı</Text>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={styles.headerTitle} numberOfLines={1}>Ekstre OCR & Tarayıcı</Text>
+              <Text style={styles.headerSub} numberOfLines={1}>Otomatik & özel kategori eşleştirme</Text>
             </View>
-
-            <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
-              <TouchableOpacity
-                style={[styles.bankPill, { flex: 1, justifyContent: 'center' }]}
-                onPress={handleUploadFile}
-              >
-                <Ionicons name="document-attach-outline" size={14} color={Colors.textPrimary} />
-                <Text style={styles.bankPillText}>Dosya Yükle (.pdf/.txt/.csv)</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.bankPill, { justifyContent: 'center' }]}
-                onPress={() => setShowRawInput((v) => !v)}
-              >
-                <Ionicons name="create-outline" size={14} color={Colors.textPrimary} />
-                <Text style={styles.bankPillText}>{showRawInput ? 'Metni Gizle' : 'Metin Yapıştır'}</Text>
-              </TouchableOpacity>
-            </View>
-
-            {showRawInput && (
-              <View style={{ marginTop: 10, gap: 8 }}>
-                <TextInput
-                  style={{
-                    backgroundColor: Colors.cardMuted,
-                    borderWidth: 1,
-                    borderColor: Colors.border,
-                    borderRadius: 10,
-                    padding: 10,
-                    fontSize: 11.5,
-                    color: Colors.textPrimary,
-                    minHeight: 110,
-                    textAlignVertical: 'top',
-                  }}
-                  multiline
-                  value={statementText}
-                  onChangeText={setStatementText}
-                  placeholder="Banka ekstrenizden kopyaladığınız satırları buraya yapıştırın..."
-                  placeholderTextColor={Colors.textMuted}
-                />
-                <TouchableOpacity
-                  style={{
-                    backgroundColor: Colors.textPrimary,
-                    paddingVertical: 9,
-                    borderRadius: 10,
-                    alignItems: 'center',
-                  }}
-                  onPress={handleApplyFilter}
-                >
-                  <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '600' }}>
-                    Metni Ayrıştır & Tarihe Göre Süz
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            )}
           </View>
           <TouchableOpacity style={styles.closeBtn} onPress={onClose}>
             <Ionicons name="close" size={20} color={Colors.textPrimary} />
@@ -239,18 +281,18 @@ export const OCRScannerModal: React.FC<Props> = ({
         </View>
 
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
-          {/* Bank Quick Templates */}
+          {/* 1. Bank Templates + File Upload / Paste */}
           <View style={[styles.sectionBox, Shadows.soft]}>
-            <Text style={styles.sectionTitle}>1. Banka & Ekstre Şablonu</Text>
-            <Text style={styles.sectionSub}>Türkiye banka formatlarından birini seçin:</Text>
+            <Text style={styles.sectionTitle}>1. Banka Şablonu veya Dosya Yükle</Text>
+            <Text style={styles.sectionSub}>Örnek format seçin, dosya yükleyin veya metin yapıştırın:</Text>
 
             <View style={styles.bankPillsRow}>
               {(
                 [
-                  { key: 'garanti', label: 'Garanti Bonus' },
-                  { key: 'akbank', label: 'Akbank Axess' },
+                  { key: 'garanti', label: 'Garanti' },
+                  { key: 'akbank', label: 'Akbank' },
                   { key: 'yapikredi', label: 'Yapı Kredi' },
-                  { key: 'enpara', label: 'Enpara.com' },
+                  { key: 'enpara', label: 'Enpara' },
                   { key: 'isbank', label: 'İş Bankası' },
                 ] as { key: BankType; label: string }[]
               ).map((bank) => (
@@ -262,7 +304,7 @@ export const OCRScannerModal: React.FC<Props> = ({
                   ]}
                   onPress={() => handleSelectSampleBank(bank.key)}
                 >
-                  <BankVectorIcon bank={bank.key} size={14} />
+                  <BankVectorIcon bank={bank.key} size={13} />
                   <Text
                     style={[
                       styles.bankPillText,
@@ -275,70 +317,52 @@ export const OCRScannerModal: React.FC<Props> = ({
               ))}
             </View>
 
-            <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
+            <View style={styles.uploadRow}>
               <TouchableOpacity
                 style={[styles.bankPill, { flex: 1, justifyContent: 'center' }]}
                 onPress={handleUploadFile}
               >
                 <Ionicons name="document-attach-outline" size={14} color={Colors.textPrimary} />
-                <Text style={styles.bankPillText}>Dosya Yükle (.pdf/.txt/.csv)</Text>
+                <Text style={styles.bankPillText} numberOfLines={1}>Dosya Yükle</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={[styles.bankPill, { justifyContent: 'center' }]}
+                style={[styles.bankPill, { flex: 1, justifyContent: 'center' }]}
                 onPress={() => setShowRawInput((v) => !v)}
               >
                 <Ionicons name="create-outline" size={14} color={Colors.textPrimary} />
-                <Text style={styles.bankPillText}>{showRawInput ? 'Metni Gizle' : 'Metin Yapıştır'}</Text>
+                <Text style={styles.bankPillText} numberOfLines={1}>
+                  {showRawInput ? 'Metni Gizle' : 'Metin Yapıştır'}
+                </Text>
               </TouchableOpacity>
             </View>
 
             {showRawInput && (
-              <View style={{ marginTop: 10, gap: 8 }}>
+              <View style={styles.rawInputBox}>
                 <TextInput
-                  style={{
-                    backgroundColor: Colors.cardMuted,
-                    borderWidth: 1,
-                    borderColor: Colors.border,
-                    borderRadius: 10,
-                    padding: 10,
-                    fontSize: 11.5,
-                    color: Colors.textPrimary,
-                    minHeight: 110,
-                    textAlignVertical: 'top',
-                  }}
+                  style={styles.rawTextInput}
                   multiline
                   value={statementText}
                   onChangeText={setStatementText}
                   placeholder="Banka ekstrenizden kopyaladığınız satırları buraya yapıştırın..."
                   placeholderTextColor={Colors.textMuted}
                 />
-                <TouchableOpacity
-                  style={{
-                    backgroundColor: Colors.textPrimary,
-                    paddingVertical: 9,
-                    borderRadius: 10,
-                    alignItems: 'center',
-                  }}
-                  onPress={handleApplyFilter}
-                >
-                  <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '600' }}>
-                    Metni Ayrıştır & Tarihe Göre Süz
-                  </Text>
+                <TouchableOpacity style={styles.applyRawBtn} onPress={handleApplyFilter}>
+                  <Text style={styles.applyRawBtnText}>Metni Ayrıştır & Tarihe Göre Süz</Text>
                 </TouchableOpacity>
               </View>
             )}
           </View>
 
-          {/* Date Range Selector */}
+          {/* 2. Date Range Selector */}
           <View style={[styles.sectionBox, Shadows.soft]}>
             <View style={styles.dateRangeHeader}>
-              <View>
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={styles.sectionTitle}>2. Ekstre Tarih Aralığı</Text>
                 <Text style={styles.sectionSub}>Seçilen dönemdeki işlemler süzülür</Text>
               </View>
               <View style={styles.dateBadge}>
                 <Ionicons name="calendar-outline" size={12} color={Colors.textSecondary} />
-                <Text style={styles.dateBadgeText}>Kesim: {parseResult.statementDate}</Text>
+                <Text style={styles.dateBadgeText}>{parseResult.statementDate}</Text>
               </View>
             </View>
 
@@ -351,10 +375,6 @@ export const OCRScannerModal: React.FC<Props> = ({
                   onChangeText={setStartDate}
                   placeholder="YYYY-AA-GG"
                 />
-              </View>
-
-              <View style={styles.dateArrowCol}>
-                <Ionicons name="arrow-forward" size={14} color={Colors.textMuted} />
               </View>
 
               <View style={styles.dateInputCol}>
@@ -372,69 +392,16 @@ export const OCRScannerModal: React.FC<Props> = ({
                 <Text style={styles.filterBtnText}>Uygula</Text>
               </TouchableOpacity>
             </View>
-
-            <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
-              <TouchableOpacity
-                style={[styles.bankPill, { flex: 1, justifyContent: 'center' }]}
-                onPress={handleUploadFile}
-              >
-                <Ionicons name="document-attach-outline" size={14} color={Colors.textPrimary} />
-                <Text style={styles.bankPillText}>Dosya Yükle (.pdf/.txt/.csv)</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.bankPill, { justifyContent: 'center' }]}
-                onPress={() => setShowRawInput((v) => !v)}
-              >
-                <Ionicons name="create-outline" size={14} color={Colors.textPrimary} />
-                <Text style={styles.bankPillText}>{showRawInput ? 'Metni Gizle' : 'Metin Yapıştır'}</Text>
-              </TouchableOpacity>
-            </View>
-
-            {showRawInput && (
-              <View style={{ marginTop: 10, gap: 8 }}>
-                <TextInput
-                  style={{
-                    backgroundColor: Colors.cardMuted,
-                    borderWidth: 1,
-                    borderColor: Colors.border,
-                    borderRadius: 10,
-                    padding: 10,
-                    fontSize: 11.5,
-                    color: Colors.textPrimary,
-                    minHeight: 110,
-                    textAlignVertical: 'top',
-                  }}
-                  multiline
-                  value={statementText}
-                  onChangeText={setStatementText}
-                  placeholder="Banka ekstrenizden kopyaladığınız satırları buraya yapıştırın..."
-                  placeholderTextColor={Colors.textMuted}
-                />
-                <TouchableOpacity
-                  style={{
-                    backgroundColor: Colors.textPrimary,
-                    paddingVertical: 9,
-                    borderRadius: 10,
-                    alignItems: 'center',
-                  }}
-                  onPress={handleApplyFilter}
-                >
-                  <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '600' }}>
-                    Metni Ayrıştır & Tarihe Göre Süz
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            )}
           </View>
 
-          {/* Statement Overview Card */}
+          {/* Statement Overview */}
           <View style={styles.overviewBox}>
             <View style={styles.overviewRow}>
-              <View>
-                <Text style={styles.overviewBank}>{parseResult.bankName}</Text>
+              <View style={{ flex: 1, minWidth: 0, marginRight: 8 }}>
+                <Text style={styles.overviewBank} numberOfLines={1}>{parseResult.bankName}</Text>
                 <Text style={styles.overviewCard}>Kart No: •••• {parseResult.cardLast4}</Text>
               </View>
-              <View style={{ alignItems: 'flex-end' }}>
+              <View style={{ alignItems: 'flex-end', flexShrink: 0 }}>
                 <Text style={styles.overviewDebtLabel}>Dönem Borcu</Text>
                 <Text style={styles.overviewDebtValue}>{formatCurrency(parseResult.totalDebt)}</Text>
               </View>
@@ -450,12 +417,12 @@ export const OCRScannerModal: React.FC<Props> = ({
             )}
           </View>
 
-          {/* Extracted Transactions List */}
+          {/* 3. Extracted Transactions + Category Rules */}
           <View style={[styles.sectionBox, Shadows.soft]}>
             <View style={styles.listHeaderRow}>
-              <View>
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={styles.sectionTitle}>3. Ayrıştırılan Kalemler</Text>
-                <Text style={styles.sectionSub}>Aktarılacak işlemleri ve paylaşımı seçin</Text>
+                <Text style={styles.sectionSub}>Kategoriye dokunarak değiştirebilirsiniz</Text>
               </View>
               <View style={styles.toggleAllRow}>
                 <TouchableOpacity onPress={() => handleToggleAll(true)}>
@@ -468,139 +435,211 @@ export const OCRScannerModal: React.FC<Props> = ({
               </View>
             </View>
 
-            <View style={styles.itemsListContainer}>
-              {items.map((item) => (
-                <View
-                  key={item.id}
-                  style={[
-                    styles.itemRow,
-                    item.selected && styles.itemRowSelected,
-                    item.type === 'interest_fee' && styles.itemRowInterest,
-                  ]}
-                >
-                  <TouchableOpacity
-                    style={styles.checkboxTouch}
-                    onPress={() => handleToggleItem(item.id)}
-                  >
-                    <Ionicons
-                      name={item.selected ? 'checkbox' : 'square-outline'}
-                      size={19}
-                      color={
-                        item.selected
-                          ? item.type === 'interest_fee'
-                            ? Colors.interest
-                            : Colors.textPrimary
-                          : Colors.textMuted
-                      }
-                    />
+            {/* Custom Keyword Rules Toggle & Editor */}
+            <TouchableOpacity
+              style={styles.rulesToggleBtn}
+              onPress={() => setShowRulesBox((v) => !v)}
+            >
+              <Ionicons name="pricetag-outline" size={14} color={Colors.textPrimary} />
+              <Text style={styles.rulesToggleText}>
+                Özel Kategori Kuralları ({customRules.length})
+              </Text>
+              <Ionicons
+                name={showRulesBox ? 'chevron-up' : 'chevron-down'}
+                size={14}
+                color={Colors.textSecondary}
+              />
+            </TouchableOpacity>
+
+            {showRulesBox && (
+              <View style={styles.rulesBox}>
+                <Text style={styles.rulesHint}>
+                  Örn. "köfteci yusuf" yazıp Yeme-İçme seçin; sonraki tüm ekstrelerde otomatik tanınır.
+                </Text>
+                <View style={styles.ruleInputRow}>
+                  <TextInput
+                    style={styles.ruleInput}
+                    value={newRuleKeyword}
+                    onChangeText={setNewRuleKeyword}
+                    placeholder="Kelime (ör. spor salonu)"
+                    placeholderTextColor={Colors.textMuted}
+                  />
+                  <TouchableOpacity style={styles.ruleAddBtn} onPress={handleAddRule}>
+                    <Text style={styles.ruleAddBtnText}>Ekle</Text>
                   </TouchableOpacity>
-
-                  <View style={styles.itemInfoCol}>
-                    <View style={styles.itemTitleRow}>
-                      <Text style={styles.itemDesc} numberOfLines={1}>
-                        {item.description}
-                      </Text>
-                      {item.type === 'interest_fee' && (
-                        <View style={styles.faizTag}>
-                          <Text style={styles.faizTagText}>FAİZ</Text>
-                        </View>
-                      )}
-                    </View>
-                    <Text style={styles.itemDate}>{item.date}</Text>
-
-                    {/* Owner assignment switcher */}
-                    <View style={styles.assignmentRow}>
-                      {(['joint', 'dudu', 'bubu'] as const).map((who) => (
-                        <TouchableOpacity
-                          key={who}
-                          style={[
-                            styles.whoBtn,
-                            item.assignedTo === who && styles.whoBtnActive,
-                          ]}
-                          onPress={() => handleChangeAssignment(item.id, who)}
-                        >
-                          <PartnerVectorIcon partner={who} size={11} />
-                          <Text
-                            style={[
-                              styles.whoBtnText,
-                              item.assignedTo === who && styles.whoBtnTextActive,
-                            ]}
-                          >
-                            {who === 'joint' ? 'Ortak' : who === 'dudu' ? 'Berkay' : 'Sultan'}
-                          </Text>
-                        </TouchableOpacity>
-                      ))}
-                    </View>
-                  </View>
-
-                  <Text
-                    style={[
-                      styles.itemAmount,
-                      item.type === 'interest_fee' && { color: Colors.interest },
-                    ]}
-                  >
-                    {formatCurrency(item.amount)}
-                  </Text>
                 </View>
-              ))}
-            </View>
 
-            <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
-              <TouchableOpacity
-                style={[styles.bankPill, { flex: 1, justifyContent: 'center' }]}
-                onPress={handleUploadFile}
-              >
-                <Ionicons name="document-attach-outline" size={14} color={Colors.textPrimary} />
-                <Text style={styles.bankPillText}>Dosya Yükle (.pdf/.txt/.csv)</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.bankPill, { justifyContent: 'center' }]}
-                onPress={() => setShowRawInput((v) => !v)}
-              >
-                <Ionicons name="create-outline" size={14} color={Colors.textPrimary} />
-                <Text style={styles.bankPillText}>{showRawInput ? 'Metni Gizle' : 'Metin Yapıştır'}</Text>
-              </TouchableOpacity>
-            </View>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.ruleCatScroll}>
+                  {OCR_CATEGORIES.map((c) => (
+                    <TouchableOpacity
+                      key={c.key}
+                      style={[
+                        styles.miniCatChip,
+                        newRuleCategory === c.key && styles.miniCatChipActive,
+                      ]}
+                      onPress={() => setNewRuleCategory(c.key)}
+                    >
+                      <Text
+                        style={[
+                          styles.miniCatChipText,
+                          newRuleCategory === c.key && styles.miniCatChipTextActive,
+                        ]}
+                      >
+                        {c.label}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
 
-            {showRawInput && (
-              <View style={{ marginTop: 10, gap: 8 }}>
-                <TextInput
-                  style={{
-                    backgroundColor: Colors.cardMuted,
-                    borderWidth: 1,
-                    borderColor: Colors.border,
-                    borderRadius: 10,
-                    padding: 10,
-                    fontSize: 11.5,
-                    color: Colors.textPrimary,
-                    minHeight: 110,
-                    textAlignVertical: 'top',
-                  }}
-                  multiline
-                  value={statementText}
-                  onChangeText={setStatementText}
-                  placeholder="Banka ekstrenizden kopyaladığınız satırları buraya yapıştırın..."
-                  placeholderTextColor={Colors.textMuted}
-                />
-                <TouchableOpacity
-                  style={{
-                    backgroundColor: Colors.textPrimary,
-                    paddingVertical: 9,
-                    borderRadius: 10,
-                    alignItems: 'center',
-                  }}
-                  onPress={handleApplyFilter}
-                >
-                  <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '600' }}>
-                    Metni Ayrıştır & Tarihe Göre Süz
-                  </Text>
-                </TouchableOpacity>
+                {customRules.length > 0 && (
+                  <View style={styles.savedRulesList}>
+                    {customRules.map((r) => (
+                      <View key={r.id} style={styles.savedRulePill}>
+                        <Text style={styles.savedRuleText}>
+                          "{r.keyword}" → {CATEGORY_META[r.category]?.label || r.category}
+                        </Text>
+                        <TouchableOpacity onPress={() => handleDeleteRule(r.id)}>
+                          <Ionicons name="close-circle" size={14} color={Colors.textMuted} />
+                        </TouchableOpacity>
+                      </View>
+                    ))}
+                  </View>
+                )}
               </View>
             )}
+
+            {/* Items List */}
+            <View style={styles.itemsListContainer}>
+              {items.map((item) => {
+                const catMeta = CATEGORY_META[item.category] || { label: item.category, color: Colors.textSecondary };
+                const isEditingCat = editingItemCategoryId === item.id;
+
+                return (
+                  <View
+                    key={item.id}
+                    style={[
+                      styles.itemCard,
+                      item.selected && styles.itemRowSelected,
+                      item.type === 'interest_fee' && styles.itemRowInterest,
+                    ]}
+                  >
+                    <View style={styles.itemRow}>
+                      <TouchableOpacity
+                        style={styles.checkboxTouch}
+                        onPress={() => handleToggleItem(item.id)}
+                      >
+                        <Ionicons
+                          name={item.selected ? 'checkbox' : 'square-outline'}
+                          size={19}
+                          color={
+                            item.selected
+                              ? item.type === 'interest_fee'
+                                ? Colors.interest
+                                : Colors.textPrimary
+                              : Colors.textMuted
+                          }
+                        />
+                      </TouchableOpacity>
+
+                      <View style={styles.itemInfoCol}>
+                        <View style={styles.itemTitleRow}>
+                          <Text style={styles.itemDesc} numberOfLines={1}>
+                            {item.description}
+                          </Text>
+                          {item.type === 'interest_fee' && (
+                            <View style={styles.faizTag}>
+                              <Text style={styles.faizTagText}>FAİZ</Text>
+                            </View>
+                          )}
+                        </View>
+                        <Text style={styles.itemDate}>{item.date}</Text>
+
+                        {/* Owner + Category picker row */}
+                        <View style={styles.controlsRow}>
+                          {(['joint', 'dudu', 'bubu'] as const).map((who) => (
+                            <TouchableOpacity
+                              key={who}
+                              style={[
+                                styles.whoBtn,
+                                item.assignedTo === who && styles.whoBtnActive,
+                              ]}
+                              onPress={() => handleChangeAssignment(item.id, who)}
+                            >
+                              <PartnerVectorIcon partner={who} size={11} />
+                              <Text
+                                style={[
+                                  styles.whoBtnText,
+                                  item.assignedTo === who && styles.whoBtnTextActive,
+                                ]}
+                              >
+                                {who === 'joint' ? 'Ortak' : who === 'dudu' ? 'Berkay' : 'Sultan'}
+                              </Text>
+                            </TouchableOpacity>
+                          ))}
+
+                          <TouchableOpacity
+                            style={[
+                              styles.catPickerTrigger,
+                              { borderColor: `${catMeta.color}55`, backgroundColor: `${catMeta.color}12` },
+                            ]}
+                            onPress={() =>
+                              setEditingItemCategoryId(isEditingCat ? null : item.id)
+                            }
+                          >
+                            <Text style={[styles.catPickerTriggerText, { color: catMeta.color }]}>
+                              {catMeta.label}
+                            </Text>
+                            <Ionicons name="chevron-down" size={10} color={catMeta.color} />
+                          </TouchableOpacity>
+                        </View>
+                      </View>
+
+                      <Text
+                        style={[
+                          styles.itemAmount,
+                          item.type === 'interest_fee' && { color: Colors.interest },
+                        ]}
+                      >
+                        {formatCurrency(item.amount)}
+                      </Text>
+                    </View>
+
+                    {/* Inline Category Selector for this row */}
+                    {isEditingCat && (
+                      <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        contentContainerStyle={styles.inlineCatScroll}
+                      >
+                        {OCR_CATEGORIES.map((c) => (
+                          <TouchableOpacity
+                            key={c.key}
+                            style={[
+                              styles.miniCatChip,
+                              item.category === c.key && styles.miniCatChipActive,
+                            ]}
+                            onPress={() => handleChangeItemCategory(item.id, c.key)}
+                          >
+                            <Text
+                              style={[
+                                styles.miniCatChipText,
+                                item.category === c.key && styles.miniCatChipTextActive,
+                              ]}
+                            >
+                              {c.label}
+                            </Text>
+                          </TouchableOpacity>
+                        ))}
+                      </ScrollView>
+                    )}
+                  </View>
+                );
+              })}
+            </View>
           </View>
         </ScrollView>
 
-        {/* Bottom Import Confirmation Bar */}
+        {/* Bottom Import Bar */}
         <View style={[styles.bottomBar, Shadows.floating]}>
           <View>
             <Text style={styles.bottomBarCount}>{selectedCount} işlem seçildi</Text>
@@ -624,13 +663,15 @@ export const OCRScannerModal: React.FC<Props> = ({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+    width: '100%',
     backgroundColor: Colors.background,
+    overflow: 'hidden',
   },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 20,
+    paddingHorizontal: 16,
     paddingVertical: 14,
     backgroundColor: Colors.card,
     borderBottomWidth: 1,
@@ -639,17 +680,21 @@ const styles = StyleSheet.create({
   headerTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 10,
+    flex: 1,
+    minWidth: 0,
+    marginRight: 8,
   },
   headerMascot: {
-    width: 40,
-    height: 40,
+    width: 38,
+    height: 38,
     borderRadius: 10,
     borderWidth: 1,
     borderColor: Colors.border,
+    flexShrink: 0,
   },
   headerTitle: {
-    fontSize: 16,
+    fontSize: 15.5,
     fontWeight: '700',
     color: Colors.textPrimary,
   },
@@ -665,18 +710,22 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.cardSubtle,
     justifyContent: 'center',
     alignItems: 'center',
+    flexShrink: 0,
   },
   scrollContent: {
-    padding: 20,
+    padding: 16,
     gap: 14,
     paddingBottom: 110,
+    width: '100%',
   },
   sectionBox: {
     backgroundColor: Colors.card,
     borderRadius: 16,
-    padding: 16,
+    padding: 14,
     borderWidth: 1,
     borderColor: Colors.border,
+    width: '100%',
+    overflow: 'hidden',
   },
   sectionTitle: {
     fontSize: 13.5,
@@ -693,13 +742,13 @@ const styles = StyleSheet.create({
   bankPillsRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
+    gap: 6,
   },
   bankPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 11,
+    gap: 5,
+    paddingHorizontal: 10,
     paddingVertical: 7,
     borderRadius: 10,
     backgroundColor: Colors.cardMuted,
@@ -718,10 +767,45 @@ const styles = StyleSheet.create({
   bankPillTextActive: {
     color: '#FFFFFF',
   },
+  uploadRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 10,
+    width: '100%',
+  },
+  rawInputBox: {
+    marginTop: 10,
+    gap: 8,
+  },
+  rawTextInput: {
+    width: '100%',
+    minWidth: 0,
+    backgroundColor: Colors.cardMuted,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 10,
+    padding: 10,
+    fontSize: 12,
+    color: Colors.textPrimary,
+    minHeight: 110,
+    textAlignVertical: 'top',
+  },
+  applyRawBtn: {
+    backgroundColor: Colors.textPrimary,
+    paddingVertical: 10,
+    borderRadius: 10,
+    alignItems: 'center',
+  },
+  applyRawBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '600',
+  },
   dateRangeHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
+    gap: 8,
   },
   dateBadge: {
     flexDirection: 'row',
@@ -731,6 +815,7 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     borderRadius: 8,
     gap: 4,
+    flexShrink: 0,
   },
   dateBadgeText: {
     fontSize: 10.5,
@@ -739,9 +824,9 @@ const styles = StyleSheet.create({
   },
   datesInputRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-end',
     flexWrap: 'wrap',
-    marginTop: 8,
+    marginTop: 6,
     gap: 8,
     width: '100%',
   },
@@ -768,9 +853,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: Colors.textPrimary,
   },
-  dateArrowCol: {
-    paddingTop: 16,
-  },
   filterBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -778,8 +860,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 9,
     borderRadius: 10,
-    marginTop: 16,
     gap: 4,
+    flexShrink: 0,
   },
   filterBtnText: {
     color: '#FFFFFF',
@@ -792,6 +874,7 @@ const styles = StyleSheet.create({
     padding: 14,
     borderWidth: 1,
     borderColor: Colors.border,
+    width: '100%',
   },
   overviewRow: {
     flexDirection: 'row',
@@ -837,12 +920,14 @@ const styles = StyleSheet.create({
   listHeaderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
+    alignItems: 'flex-start',
+    gap: 8,
   },
   toggleAllRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    flexShrink: 0,
   },
   toggleAllText: {
     fontSize: 11.5,
@@ -852,18 +937,126 @@ const styles = StyleSheet.create({
   dot: {
     color: Colors.textMuted,
   },
-  itemsListContainer: {
-    marginTop: 10,
-    gap: 8,
-  },
-  itemRow: {
+  rulesToggleBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 11,
+    gap: 6,
+    backgroundColor: Colors.cardMuted,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    marginBottom: 10,
+  },
+  rulesToggleText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+  },
+  rulesBox: {
+    backgroundColor: Colors.cardMuted,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 12,
+    padding: 10,
+    marginBottom: 10,
+    gap: 8,
+  },
+  rulesHint: {
+    fontSize: 10.5,
+    color: Colors.textMuted,
+    lineHeight: 14,
+  },
+  ruleInputRow: {
+    flexDirection: 'row',
+    gap: 8,
+    width: '100%',
+  },
+  ruleInput: {
+    flex: 1,
+    minWidth: 0,
+    backgroundColor: Colors.card,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    fontSize: 12,
+    color: Colors.textPrimary,
+  },
+  ruleAddBtn: {
+    backgroundColor: Colors.textPrimary,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  ruleAddBtnText: {
+    color: '#FFFFFF',
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  ruleCatScroll: {
+    gap: 6,
+    paddingVertical: 2,
+  },
+  savedRulesList: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  savedRulePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: Colors.card,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  savedRuleText: {
+    fontSize: 10.5,
+    fontWeight: '600',
+    color: Colors.textSecondary,
+  },
+  miniCatChip: {
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 7,
+    backgroundColor: Colors.card,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  miniCatChipActive: {
+    backgroundColor: Colors.textPrimary,
+    borderColor: Colors.textPrimary,
+  },
+  miniCatChipText: {
+    fontSize: 10.5,
+    fontWeight: '600',
+    color: Colors.textSecondary,
+  },
+  miniCatChipTextActive: {
+    color: '#FFFFFF',
+  },
+  itemsListContainer: {
+    gap: 8,
+  },
+  itemCard: {
     borderRadius: 12,
     backgroundColor: Colors.cardMuted,
     borderWidth: 1,
     borderColor: Colors.borderLight,
+    overflow: 'hidden',
+  },
+  itemRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 10,
   },
   itemRowSelected: {
     backgroundColor: Colors.card,
@@ -874,10 +1067,11 @@ const styles = StyleSheet.create({
     backgroundColor: '#FEF2F2',
   },
   checkboxTouch: {
-    paddingRight: 10,
+    paddingRight: 8,
   },
   itemInfoCol: {
     flex: 1,
+    minWidth: 0,
   },
   itemTitleRow: {
     flexDirection: 'row',
@@ -906,17 +1100,18 @@ const styles = StyleSheet.create({
     color: Colors.textMuted,
     marginTop: 2,
   },
-  assignmentRow: {
+  controlsRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     marginTop: 6,
-    gap: 5,
+    gap: 4,
   },
   whoBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 7,
+    gap: 3,
+    paddingHorizontal: 6,
     paddingVertical: 3,
     borderRadius: 6,
     backgroundColor: Colors.cardSubtle,
@@ -932,11 +1127,30 @@ const styles = StyleSheet.create({
   whoBtnTextActive: {
     color: '#FFFFFF',
   },
+  catPickerTrigger: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 6,
+    borderWidth: 1,
+  },
+  catPickerTriggerText: {
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  inlineCatScroll: {
+    paddingHorizontal: 10,
+    paddingBottom: 10,
+    gap: 6,
+  },
   itemAmount: {
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: '700',
     color: Colors.textPrimary,
-    marginLeft: 10,
+    marginLeft: 8,
+    flexShrink: 0,
   },
   bottomBar: {
     position: 'absolute',
@@ -944,7 +1158,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     backgroundColor: Colors.card,
-    paddingHorizontal: 20,
+    paddingHorizontal: 16,
     paddingTop: 12,
     paddingBottom: 24,
     borderTopWidth: 1,
@@ -959,7 +1173,7 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   bottomBarSum: {
-    fontSize: 14.5,
+    fontSize: 14,
     fontWeight: '700',
     color: Colors.textPrimary,
     marginTop: 1,
@@ -968,14 +1182,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: Colors.textPrimary,
-    paddingHorizontal: 18,
+    paddingHorizontal: 16,
     paddingVertical: 11,
     borderRadius: 12,
     gap: 6,
   },
   confirmImportBtnText: {
     color: '#FFFFFF',
-    fontSize: 13.5,
+    fontSize: 13,
     fontWeight: '600',
   },
 });

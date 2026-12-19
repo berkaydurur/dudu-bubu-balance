@@ -5,6 +5,41 @@ export interface DateRangeFilter {
   endDate: string; // YYYY-MM-DD
 }
 
+export interface CustomCategoryRule {
+  id: string;
+  keyword: string;
+  category: ExpenseCategory;
+}
+
+const RULES_STORAGE_KEY = 'capacious_ocr_category_rules';
+let memoryRules: CustomCategoryRule[] = [];
+
+export const getCustomCategoryRules = (): CustomCategoryRule[] => {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const raw = window.localStorage.getItem(RULES_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return memoryRules;
+};
+
+export const saveCustomCategoryRules = (rules: CustomCategoryRule[]): void => {
+  memoryRules = rules;
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(RULES_STORAGE_KEY, JSON.stringify(rules));
+    }
+  } catch {
+    // ignore storage errors
+  }
+};
+
 // Helper to normalize Turkish characters for parsing
 const normalizeTurkish = (str: string): string => {
   return str
@@ -46,8 +81,22 @@ export const detectBankFromText = (text: string): { bank: BankType; bankName: st
   return { bank: 'other', bankName: 'Banka / Kredi Kartı Ekstresi' };
 };
 
-export const categorizeDescription = (desc: string): { category: ExpenseCategory; isInterest: boolean } => {
+export const categorizeDescription = (
+  desc: string,
+  customRules?: CustomCategoryRule[]
+): { category: ExpenseCategory; isInterest: boolean } => {
   const norm = normalizeTurkish(desc);
+  const rules = customRules ?? getCustomCategoryRules();
+
+  for (const rule of rules) {
+    const normKeyword = normalizeTurkish(rule.keyword.trim());
+    if (normKeyword && norm.includes(normKeyword)) {
+      return {
+        category: rule.category,
+        isInterest: rule.category === 'interest_fee',
+      };
+    }
+  }
 
   if (
     norm.includes('FAIZ') ||
@@ -202,7 +251,8 @@ export const parseTurkishAmount = (amountStr: string): number => {
 
 export const parseRawStatementText = (
   rawText: string,
-  filter?: DateRangeFilter
+  filter?: DateRangeFilter,
+  customRules?: CustomCategoryRule[]
 ): StatementParseResult => {
   const { bank, bankName } = detectBankFromText(rawText);
 
@@ -275,7 +325,7 @@ export const parseRawStatementText = (
         if (filter.endDate && isoDate > filter.endDate) continue;
       }
 
-      const { category, isInterest } = categorizeDescription(desc);
+      const { category, isInterest } = categorizeDescription(desc, customRules);
       if (isInterest) {
         totalInterestAndFees += amount;
       }
