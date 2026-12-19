@@ -1,8 +1,8 @@
 const DEFAULT_MODELS = [
   process.env.GEMINI_MODEL,
-  'gemini-2.5-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3.8-flash',
   'gemini-flash-latest',
-  'gemini-2.0-flash',
 ].filter(Boolean);
 
 const ALLOWED_CATEGORIES = new Set([
