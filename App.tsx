@@ -371,6 +371,14 @@ export default function App() {
     }
   };
 
+  const handleJoinCouple = async (code: string): Promise<CoupleProfile> => {
+    const res = await apiService.joinCouple(code);
+    setAuthUser(res.user);
+    setProfile(res.profile);
+    await loadFromPostgres();
+    return res.profile;
+  };
+
   // Period filtering
   const salaryDay = profile.salaryDay || 1;
   const currentPeriod = getPeriodBounds(periodOffset, periodMode, salaryDay);
@@ -975,7 +983,7 @@ export default function App() {
           );
         })}
         <Text style={styles.versionText} numberOfLines={1}>
-          v1.2.0
+          v1.2.1
         </Text>
       </View>
 
@@ -1014,7 +1022,7 @@ export default function App() {
         userName={authUser.displayName}
         onClose={() => setIsSyncVisible(false)}
         onUpdateProfile={handleUpdateProfile}
-        onSwitchPairCode={(code) => loadFromPostgres(code)}
+        onSwitchPairCode={handleJoinCouple}
         onResetData={handleResetData}
         onLogout={handleLogout}
       />

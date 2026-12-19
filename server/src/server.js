@@ -1000,6 +1000,70 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true });
     }
 
+    if (req.method === 'POST' && pathname === '/api/couple/join') {
+      const body = await readBody(req);
+      const targetCode = String(body.pairCode || '').trim().toUpperCase();
+      if (!targetCode) {
+        return sendJson(res, 400, { error: 'Lütfen eşleştirme kodunu girin.' });
+      }
+
+      const result = await withTransaction(async (client) => {
+        const targetRes = await client.query('SELECT * FROM couples WHERE pair_code = $1', [
+          targetCode,
+        ]);
+        if (targetRes.rows.length === 0) {
+          throw new Error('PAIR_CODE_NOT_FOUND');
+        }
+        let targetCouple = targetRes.rows[0];
+
+        // Fill placeholder partner name in target couple if needed
+        const userName = sessionRow.display_name;
+        if (sessionRow.partner_id === 'dudu' && targetCouple.partner1_name === 'Partner 1') {
+          const upd = await client.query(
+            'UPDATE couples SET partner1_name = $1, updated_at = NOW() WHERE id = $2 RETURNING *',
+            [userName, targetCouple.id]
+          );
+          targetCouple = upd.rows[0];
+        } else if (sessionRow.partner_id === 'bubu' && targetCouple.partner2_name === 'Partner 2') {
+          const upd = await client.query(
+            'UPDATE couples SET partner2_name = $1, updated_at = NOW() WHERE id = $2 RETURNING *',
+            [userName, targetCouple.id]
+          );
+          targetCouple = upd.rows[0];
+        }
+
+        await client.query('UPDATE users SET couple_id = $1 WHERE id = $2', [
+          targetCouple.id,
+          sessionRow.user_id,
+        ]);
+        await client.query('UPDATE sessions SET couple_id = $1 WHERE user_id = $2', [
+          targetCouple.id,
+          sessionRow.user_id,
+        ]);
+
+        const updatedUserRes = await client.query(
+          'SELECT id, couple_id, email, display_name, partner_id FROM users WHERE id = $1',
+          [sessionRow.user_id]
+        );
+
+        return { userRow: updatedUserRes.rows[0], coupleRow: targetCouple };
+      }).catch((err) => {
+        if (err.message === 'PAIR_CODE_NOT_FOUND') {
+          return { error: 'Girilen eşleştirme kodu bulunamadı.' };
+        }
+        throw err;
+      });
+
+      if (result.error) {
+        return sendJson(res, 404, { error: result.error });
+      }
+
+      return sendJson(res, 200, {
+        user: mapPublicUser(result.userRow),
+        profile: mapCoupleRow(result.coupleRow),
+      });
+    }
+
     if (req.method === 'DELETE' && pathname === '/api/couple/reset') {
       await withTransaction(async (client) => {
         await client.query('DELETE FROM loans WHERE couple_id = $1', [couple.id]);

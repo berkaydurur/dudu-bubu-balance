@@ -348,6 +348,16 @@ class ApiService {
     });
   }
 
+  async joinCouple(pairCode: string): Promise<{ user: AuthUser; profile: CoupleProfile }> {
+    const cleanCode = pairCode.trim().toUpperCase();
+    const res = await this.request<{ user: AuthUser; profile: CoupleProfile }>('/api/couple/join', {
+      method: 'POST',
+      body: JSON.stringify({ pairCode: cleanCode }),
+    });
+    this.setPairCode(res.profile.pairCode);
+    return res;
+  }
+
   async resetCoupleData(): Promise<void> {
     await this.request('/api/couple/reset', {
       method: 'DELETE',

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -9,6 +9,8 @@ import {
   Modal,
   Alert,
   Image,
+  Platform,
+  ActivityIndicator,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors, Shadows } from '../constants/theme';
@@ -24,7 +26,7 @@ interface Props {
   userName?: string;
   onClose: () => void;
   onUpdateProfile: (profile: CoupleProfile) => void;
-  onSwitchPairCode?: (code: string) => void;
+  onSwitchPairCode?: (code: string) => Promise<CoupleProfile | void> | void;
   onResetData: () => void;
   onLogout?: () => void;
 }
@@ -45,24 +47,85 @@ export const CoupleSyncModal: React.FC<Props> = ({
   const [partner2Name, setPartner2Name] = useState(profile.partner2.name);
   const [monthlyBudget, setMonthlyBudget] = useState(profile.monthlyBudget.toString());
   const [salaryDay, setSalaryDay] = useState(String(profile.salaryDay || 1));
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [isJoining, setIsJoining] = useState(false);
+  const [pairFeedback, setPairFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  const handlePair = () => {
-    if (!partnerCodeInput.trim()) {
-      Alert.alert('Bilgi', 'Lütfen eşleşme kodunu girin.');
+  useEffect(() => {
+    setPartner1Name(profile.partner1.name);
+    setPartner2Name(profile.partner2.name);
+    setMonthlyBudget(profile.monthlyBudget.toString());
+    setSalaryDay(String(profile.salaryDay || 1));
+  }, [profile]);
+
+  const handleCopyCode = async () => {
+    const code = profile.pairCode;
+    let copied = false;
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      try {
+        if (navigator?.clipboard?.writeText) {
+          await navigator.clipboard.writeText(code);
+          copied = true;
+        }
+      } catch {
+        copied = false;
+      }
+      if (!copied && typeof document !== 'undefined') {
+        try {
+          const el = document.createElement('textarea');
+          el.value = code;
+          el.setAttribute('readonly', '');
+          el.style.position = 'fixed';
+          el.style.opacity = '0';
+          el.style.left = '-9999px';
+          document.body.appendChild(el);
+          el.focus();
+          el.select();
+          el.setSelectionRange(0, code.length);
+          copied = document.execCommand('copy');
+          document.body.removeChild(el);
+        } catch {
+          copied = false;
+        }
+      }
+    }
+    if (copied) {
+      setCopiedCode(true);
+      setTimeout(() => setCopiedCode(false), 2000);
+    } else {
+      Alert.alert('Bağlantı Kodu', `Kod: ${code}`);
+    }
+  };
+
+  const handlePair = async () => {
+    const code = partnerCodeInput.trim().toUpperCase();
+    setPairFeedback(null);
+    if (!code) {
+      setPairFeedback({ type: 'error', text: 'Lütfen eşleştirme kodunu girin.' });
       return;
     }
-    if (onSwitchPairCode) {
-      onSwitchPairCode(partnerCodeInput.trim().toUpperCase());
-    } else {
-      const updated: CoupleProfile = {
-        ...profile,
-        isSynced: true,
-        lastSyncedAt: 'Şimdi senkronize edildi',
-      };
-      onUpdateProfile(updated);
+    if (!onSwitchPairCode) return;
+
+    setIsJoining(true);
+    try {
+      const joinedProfile = await onSwitchPairCode(code);
+      setPartnerCodeInput('');
+      if (joinedProfile) {
+        setPairFeedback({
+          type: 'success',
+          text: `Bağlandı: ${joinedProfile.partner1.name} & ${joinedProfile.partner2.name} (${joinedProfile.pairCode})`,
+        });
+      } else {
+        setPairFeedback({ type: 'success', text: 'Ortak bütçe senkronize edildi.' });
+      }
+    } catch (err: any) {
+      setPairFeedback({
+        type: 'error',
+        text: err?.message || 'Eşleştirme kodu bulunamadı.',
+      });
+    } finally {
+      setIsJoining(false);
     }
-    Alert.alert('Eşleşme Başarılı', 'Ortak bütçe senkronize edildi.');
-    setPartnerCodeInput('');
   };
 
   const handleSaveNames = () => {
@@ -112,10 +175,17 @@ export const CoupleSyncModal: React.FC<Props> = ({
               <Text style={styles.codeText}>{profile.pairCode}</Text>
               <TouchableOpacity
                 style={styles.copyBtn}
-                onPress={() => Alert.alert('Kopyalandı', `${profile.pairCode} panoya kopyalandı.`)}
+                onPress={handleCopyCode}
+                activeOpacity={0.7}
               >
-                <Ionicons name="copy-outline" size={14} color={Colors.textPrimary} />
-                <Text style={styles.copyBtnText}>Kopyala</Text>
+                <Ionicons
+                  name={copiedCode ? 'checkmark-outline' : 'copy-outline'}
+                  size={14}
+                  color={copiedCode ? Colors.income : Colors.textPrimary}
+                />
+                <Text style={[styles.copyBtnText, copiedCode && { color: Colors.income }]}>
+                  {copiedCode ? 'Kopyalandı' : 'Kopyala'}
+                </Text>
               </TouchableOpacity>
             </View>
 
@@ -141,11 +211,42 @@ export const CoupleSyncModal: React.FC<Props> = ({
                 placeholderTextColor={Colors.textMuted}
                 autoCapitalize="characters"
               />
-              <TouchableOpacity style={styles.connectBtn} onPress={handlePair}>
-                <Ionicons name="link-outline" size={16} color="#FFFFFF" />
+              <TouchableOpacity
+                style={[styles.connectBtn, isJoining && { opacity: 0.7 }]}
+                onPress={handlePair}
+                disabled={isJoining}
+              >
+                {isJoining ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Ionicons name="link-outline" size={16} color="#FFFFFF" />
+                )}
                 <Text style={styles.connectBtnText}>Bağlan</Text>
               </TouchableOpacity>
             </View>
+            {pairFeedback && (
+              <View
+                style={{
+                  marginTop: 8,
+                  paddingHorizontal: 10,
+                  paddingVertical: 7,
+                  borderRadius: 8,
+                  backgroundColor: pairFeedback.type === 'success' ? '#ECFDF5' : '#FEF2F2',
+                  borderWidth: 1,
+                  borderColor: pairFeedback.type === 'success' ? '#A7F3D0' : '#FECACA',
+                }}
+              >
+                <Text
+                  style={{
+                    fontSize: 11.5,
+                    fontWeight: '600',
+                    color: pairFeedback.type === 'success' ? Colors.income : Colors.expense,
+                  }}
+                >
+                  {pairFeedback.text}
+                </Text>
+              </View>
+            )}
           </View>
 
           {/* Couple Profiles & Budget Settings */}
