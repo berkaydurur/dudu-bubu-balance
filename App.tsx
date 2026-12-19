@@ -503,12 +503,30 @@ export default function App() {
   };
 
   const handleImportOCRTransactions = async (newTxs: Transaction[]) => {
-    try {
-      await apiService.addTransactionsBatch(newTxs);
-      await loadFromPostgres();
-    } catch (err) {
-      console.error('Batch import error:', err);
-      Alert.alert('Hata', 'Ekstre işlemleri veritabanına aktarılamadı.');
+    await apiService.addTransactionsBatch(newTxs);
+    await loadFromPostgres();
+
+    // Auto-jump period selector to the imported statement's month so rows are immediately visible
+    const dates = newTxs
+      .map((t) => t.date)
+      .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
+      .sort();
+    if (dates.length > 0) {
+      const latestDate = dates[dates.length - 1];
+      const [ty, tm] = latestDate.split('-').map(Number);
+      const now = new Date();
+      const targetOffset = (ty - now.getFullYear()) * 12 + (tm - (now.getMonth() + 1));
+      if (!Number.isNaN(targetOffset)) {
+        setPeriodOffset(targetOffset);
+      }
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        window.alert(`${newTxs.length} işlem bütçeye aktarıldı (${ty}-${String(tm).padStart(2, '0')} dönemi açıldı).`);
+      } else {
+        Alert.alert(
+          'Aktarım Tamamlandı',
+          `${newTxs.length} işlem bütçeye aktarıldı (${ty}-${String(tm).padStart(2, '0')} dönemi açıldı).`
+        );
+      }
     }
   };
 
@@ -983,7 +1001,7 @@ export default function App() {
           );
         })}
         <Text style={styles.versionText} numberOfLines={1}>
-          v1.2.3
+          v1.2.4
         </Text>
       </View>
 

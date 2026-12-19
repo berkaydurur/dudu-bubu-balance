@@ -39,7 +39,7 @@ interface Props {
   preselectedCard?: CardItem | null;
   currentUserPartnerId?: PartnerId;
   onClose: () => void;
-  onImportTransactions: (transactions: Transaction[]) => void;
+  onImportTransactions: (transactions: Transaction[]) => Promise<void> | void;
 }
 
 const OCR_CATEGORIES: { key: ExpenseCategory; label: string }[] = [
@@ -72,6 +72,7 @@ export const OCRScannerModal: React.FC<Props> = ({
   const [selectedCardId, setSelectedCardId] = useState<string>(preselectedCard?.id || cards[0]?.id || '');
   const [showRawInput, setShowRawInput] = useState<boolean>(false);
   const [isParsingPdf, setIsParsingPdf] = useState<boolean>(false);
+  const [isImporting, setIsImporting] = useState<boolean>(false);
 
   // Category & custom keyword rules state
   const [editingItemCategoryId, setEditingItemCategoryId] = useState<string | null>(null);
@@ -233,7 +234,7 @@ export const OCRScannerModal: React.FC<Props> = ({
     setEditingItemCategoryId(null);
   };
 
-  const handleConfirmImport = () => {
+  const handleConfirmImport = async () => {
     const selectedItems = items.filter((i) => i.selected);
     if (selectedItems.length === 0) {
       Alert.alert('Uyarı', 'Lütfen bütçeye eklemek için en az bir işlem seçin.');
@@ -277,12 +278,20 @@ export const OCRScannerModal: React.FC<Props> = ({
       };
     });
 
-    onImportTransactions(newTransactions);
-    Alert.alert(
-      'Aktarım Tamamlandı',
-      `${newTransactions.length} adet ekstre hareketi ortak bütçenize eklendi.`
-    );
-    onClose();
+    setIsImporting(true);
+    try {
+      await onImportTransactions(newTransactions);
+      onClose();
+    } catch (err: any) {
+      const msg = err?.message || 'Ekstre işlemleri veritabanına aktarılamadı.';
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        window.alert(msg);
+      } else {
+        Alert.alert('Aktarım Hatası', msg);
+      }
+    } finally {
+      setIsImporting(false);
+    }
   };
 
   const selectedCount = items.filter((i) => i.selected).length;
@@ -753,12 +762,15 @@ export const OCRScannerModal: React.FC<Props> = ({
           </View>
 
           <TouchableOpacity
-            style={styles.confirmImportBtn}
+            style={[styles.confirmImportBtn, (isImporting || selectedCount === 0) && { opacity: 0.65 }]}
             onPress={handleConfirmImport}
+            disabled={isImporting || selectedCount === 0}
             activeOpacity={0.85}
           >
-            <Ionicons name="checkmark" size={16} color="#FFFFFF" />
-            <Text style={styles.confirmImportBtnText}>Bütçeye Aktar</Text>
+            <Ionicons name={isImporting ? 'hourglass-outline' : 'checkmark'} size={16} color="#FFFFFF" />
+            <Text style={styles.confirmImportBtnText}>
+              {isImporting ? 'Aktarılıyor...' : 'Bütçeye Aktar'}
+            </Text>
           </TouchableOpacity>
         </View>
       </View>
