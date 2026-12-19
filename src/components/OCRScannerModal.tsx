@@ -116,6 +116,11 @@ export const OCRScannerModal: React.FC<Props> = ({
     setStartDate(res.startDate);
     setEndDate(res.endDate);
     setItems(res.items.map((i) => ({ ...i, selected: true, assignedTo: currentUserPartnerId })));
+    // Auto-select matching card by last 4 digits when found
+    if (res.cardLast4 && res.cardLast4 !== '----') {
+      const matched = cards.find((c) => c.cardNumberLast4 === res.cardLast4);
+      if (matched) setSelectedCardId(matched.id);
+    }
     if (res.items.length === 0) {
       setShowRawInput(true);
       Alert.alert(
@@ -305,6 +310,63 @@ export const OCRScannerModal: React.FC<Props> = ({
           <View style={[styles.sectionBox, Shadows.soft]}>
             <Text style={styles.sectionTitle}>1. Ekstre Dosyası Yükle veya Metin Yapıştır</Text>
             <Text style={styles.sectionSub}>PDF, TXT veya CSV banka ekstrenizi yükleyin ya da metni yapıştırın:</Text>
+
+            {/* Card Picker */}
+            {cards.length > 0 && (
+              <View style={{ marginBottom: 10 }}>
+                <Text style={[styles.inputLabel, { marginBottom: 6 }]}>Hangi Karta Ait?</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+                  <TouchableOpacity
+                    style={[
+                      styles.bankPill,
+                      selectedCardId === '' && styles.bankPillActive,
+                    ]}
+                    onPress={() => setSelectedCardId('')}
+                  >
+                    <Ionicons
+                      name="remove-circle-outline"
+                      size={13}
+                      color={selectedCardId === '' ? '#FFFFFF' : Colors.textSecondary}
+                    />
+                    <Text
+                      style={[
+                        styles.bankPillText,
+                        selectedCardId === '' && styles.bankPillTextActive,
+                      ]}
+                    >
+                      Kart Seçme
+                    </Text>
+                  </TouchableOpacity>
+                  {cards.map((card) => {
+                    const isSelected = selectedCardId === card.id;
+                    return (
+                      <TouchableOpacity
+                        key={card.id}
+                        style={[
+                          styles.bankPill,
+                          isSelected && styles.bankPillActive,
+                        ]}
+                        onPress={() => setSelectedCardId(card.id)}
+                      >
+                        <Ionicons
+                          name="card-outline"
+                          size={13}
+                          color={isSelected ? '#FFFFFF' : Colors.textPrimary}
+                        />
+                        <Text
+                          style={[
+                            styles.bankPillText,
+                            isSelected && styles.bankPillTextActive,
+                          ]}
+                        >
+                          {card.bankName.split(' ')[0]} · •••• {card.cardNumberLast4}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+            )}
 
             <View style={styles.uploadRow}>
               <TouchableOpacity

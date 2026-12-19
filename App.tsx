@@ -983,7 +983,7 @@ export default function App() {
           );
         })}
         <Text style={styles.versionText} numberOfLines={1}>
-          v1.2.2
+          v1.2.3
         </Text>
       </View>
 
