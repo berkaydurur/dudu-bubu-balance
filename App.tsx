@@ -886,6 +886,9 @@ export default function App() {
             </TouchableOpacity>
           );
         })}
+        <Text style={styles.versionText} numberOfLines={1}>
+          v1.1.0
+        </Text>
       </View>
 
       <OCRScannerModal
@@ -1070,6 +1073,17 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.textPrimary,
     borderBottomLeftRadius: 2,
     borderBottomRightRadius: 2,
+  },
+  versionText: {
+    position: 'absolute',
+    bottom: 3,
+    left: 0,
+    right: 0,
+    textAlign: 'center',
+    fontSize: 9.5,
+    fontWeight: '500',
+    color: Colors.textMuted,
+    letterSpacing: 0.3,
   },
   forecastBanner: {
     flexDirection: 'row',
