@@ -200,11 +200,13 @@ const styles = StyleSheet.create({
     color: Colors.textPrimary,
   },
   textInput: {
+    width: '100%',
+    minWidth: 0,
     backgroundColor: Colors.card,
     borderWidth: 1,
     borderColor: Colors.border,
     borderRadius: 12,
-    paddingHorizontal: 14,
+    paddingHorizontal: 12,
     paddingVertical: 11,
     fontSize: 13,
     color: Colors.textPrimary,
@@ -239,7 +241,8 @@ const styles = StyleSheet.create({
   },
   rowTwo: {
     flexDirection: 'row',
-    gap: 10,
+    gap: 8,
+    width: '100%',
   },
   saveBtn: {
     flexDirection: 'row',

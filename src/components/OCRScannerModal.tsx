@@ -740,11 +740,14 @@ const styles = StyleSheet.create({
   datesInputRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
     marginTop: 8,
     gap: 8,
+    width: '100%',
   },
   dateInputCol: {
     flex: 1,
+    minWidth: 100,
   },
   inputLabel: {
     fontSize: 10,
@@ -753,6 +756,8 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   dateTextInput: {
+    width: '100%',
+    minWidth: 0,
     backgroundColor: Colors.cardMuted,
     borderWidth: 1,
     borderColor: Colors.border,

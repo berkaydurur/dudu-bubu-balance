@@ -147,10 +147,10 @@ export const CoupleSyncModal: React.FC<Props> = ({
             <Text style={styles.boxTitle}>İsimler & Ortak Bütçe Hedefi</Text>
 
             <View style={styles.nameRow}>
-              <View style={{ flex: 1 }}>
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <View style={styles.labelWithIcon}>
                   <DuduIcon size={14} />
-                  <Text style={styles.inputLabel}>Dudu İsmi</Text>
+                  <Text style={styles.inputLabel} numberOfLines={1}>Berkay (Dudu)</Text>
                 </View>
                 <TextInput
                   style={styles.nameInput}
@@ -158,10 +158,10 @@ export const CoupleSyncModal: React.FC<Props> = ({
                   onChangeText={setPartner1Name}
                 />
               </View>
-              <View style={{ flex: 1 }}>
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <View style={styles.labelWithIcon}>
                   <BubuIcon size={14} />
-                  <Text style={styles.inputLabel}>Bubu İsmi</Text>
+                  <Text style={styles.inputLabel} numberOfLines={1}>Sultan (Bubu)</Text>
                 </View>
                 <TextInput
                   style={styles.nameInput}
@@ -172,8 +172,8 @@ export const CoupleSyncModal: React.FC<Props> = ({
             </View>
 
             <View style={styles.nameRow}>
-              <View style={{ flex: 2 }}>
-                <Text style={styles.inputLabel}>Aylık Bütçe Limiti (₺)</Text>
+              <View style={{ flex: 2, minWidth: 0 }}>
+                <Text style={styles.inputLabel} numberOfLines={1}>Aylık Bütçe Limiti (₺)</Text>
                 <TextInput
                   style={[styles.nameInput, { marginTop: 4 }]}
                   value={monthlyBudget}
@@ -181,8 +181,8 @@ export const CoupleSyncModal: React.FC<Props> = ({
                   keyboardType="numeric"
                 />
               </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.inputLabel}>Maaş Günü (1-28)</Text>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={styles.inputLabel} numberOfLines={1}>Maaş Günü</Text>
                 <TextInput
                   style={[styles.nameInput, { marginTop: 4 }]}
                   value={salaryDay}
@@ -223,13 +223,15 @@ export const CoupleSyncModal: React.FC<Props> = ({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+    width: '100%',
     backgroundColor: Colors.background,
+    overflow: 'hidden',
   },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 20,
+    paddingHorizontal: 16,
     paddingVertical: 14,
     backgroundColor: Colors.card,
     borderBottomWidth: 1,
@@ -249,9 +251,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   scroll: {
-    padding: 20,
+    padding: 16,
     gap: 14,
     paddingBottom: 40,
+    width: '100%',
   },
   mascotCard: {
     backgroundColor: Colors.card,
@@ -284,9 +287,11 @@ const styles = StyleSheet.create({
   cardBox: {
     backgroundColor: Colors.card,
     borderRadius: 16,
-    padding: 16,
+    padding: 14,
     borderWidth: 1,
     borderColor: Colors.border,
+    width: '100%',
+    overflow: 'hidden',
   },
   boxTitle: {
     fontSize: 13.5,
@@ -352,10 +357,13 @@ const styles = StyleSheet.create({
   },
   inputRow: {
     flexDirection: 'row',
-    gap: 10,
+    gap: 8,
+    width: '100%',
+    alignItems: 'stretch',
   },
   codeInput: {
     flex: 1,
+    minWidth: 0,
     backgroundColor: Colors.cardMuted,
     borderWidth: 1,
     borderColor: Colors.border,
@@ -369,10 +377,13 @@ const styles = StyleSheet.create({
   connectBtn: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     backgroundColor: Colors.textPrimary,
-    paddingHorizontal: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
     borderRadius: 10,
-    gap: 6,
+    gap: 5,
+    flexShrink: 0,
   },
   connectBtnText: {
     color: '#FFFFFF',
@@ -381,8 +392,9 @@ const styles = StyleSheet.create({
   },
   nameRow: {
     flexDirection: 'row',
-    gap: 10,
+    gap: 8,
     marginTop: 10,
+    width: '100%',
   },
   labelWithIcon: {
     flexDirection: 'row',
@@ -396,11 +408,13 @@ const styles = StyleSheet.create({
     color: Colors.textSecondary,
   },
   nameInput: {
+    width: '100%',
+    minWidth: 0,
     backgroundColor: Colors.cardMuted,
     borderWidth: 1,
     borderColor: Colors.border,
     borderRadius: 10,
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
     paddingVertical: 8,
     fontSize: 13,
     color: Colors.textPrimary,

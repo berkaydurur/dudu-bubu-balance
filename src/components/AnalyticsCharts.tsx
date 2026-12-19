@@ -557,10 +557,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   flowLabelCol: {
-    width: 72,
+    width: 62,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 5,
+    flexShrink: 0,
   },
   flowLabelText: {
     fontSize: 12,
@@ -580,10 +581,11 @@ const styles = StyleSheet.create({
     borderRadius: 3,
   },
   flowAmount: {
-    width: 95,
+    width: 88,
     textAlign: 'right',
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: '700',
+    flexShrink: 0,
   },
   trendChartRow: {
     flexDirection: 'row',
@@ -668,6 +670,7 @@ const styles = StyleSheet.create({
   },
   limitInput: {
     flex: 1,
+    minWidth: 0,
     backgroundColor: Colors.card,
     borderWidth: 1,
     borderColor: Colors.border,
@@ -827,6 +830,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
+    flex: 1,
+    minWidth: 0,
+    marginRight: 8,
   },
   catIconWrap: {
     width: 32,
@@ -847,15 +853,16 @@ const styles = StyleSheet.create({
   },
   catRight: {
     alignItems: 'flex-end',
-    width: 120,
+    width: 98,
+    flexShrink: 0,
   },
   catAmount: {
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: '700',
     color: Colors.textPrimary,
   },
   catMiniTrack: {
-    width: 90,
+    width: 80,
     height: 4,
     backgroundColor: Colors.cardSubtle,
     borderRadius: 2,

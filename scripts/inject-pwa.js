@@ -52,6 +52,8 @@ const pwaTags = `
     }
     input, textarea, select {
       font-size: 16px !important;
+      min-width: 0;
+      max-width: 100%;
     }
   </style>
   <meta name="apple-mobile-web-app-capable" content="yes" />
