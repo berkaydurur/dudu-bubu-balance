@@ -15,6 +15,7 @@ import { Colors } from '../constants/theme';
 import { OverdraftAccount, PartnerId } from '../types';
 import { PartnerVectorIcon } from './CustomIcons';
 import { apiService } from '../services/apiService';
+import { confirmAction } from '../utils/uiFeedback';
 
 interface Props {
   visible: boolean;
@@ -113,17 +114,15 @@ export const AddOverdraftModal: React.FC<Props> = ({
 
   const handleDelete = () => {
     if (!editingAccount || !onDeleteAccount) return;
-    Alert.alert('Ek Hesabı Sil', `"${editingAccount.bankName} - ${editingAccount.accountName}" silinecek.`, [
-      { text: 'İptal', style: 'cancel' },
-      {
-        text: 'Sil',
-        style: 'destructive',
-        onPress: () => {
-          onDeleteAccount(editingAccount.id);
-          onClose();
-        },
+    confirmAction(
+      'Ek Hesabı Sil',
+      `"${editingAccount.bankName} - ${editingAccount.accountName}" silinecek.`,
+      () => {
+        onDeleteAccount(editingAccount.id);
+        onClose();
       },
-    ]);
+      'Sil'
+    );
   };
 
   const previewUsed = parseFloat((usedAmount || '0').replace(/,/g, '.')) || 0;

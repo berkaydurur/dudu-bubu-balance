@@ -57,6 +57,8 @@ import { AddOverdraftModal } from './src/components/AddOverdraftModal';
 import { LoanSection } from './src/components/LoanSection';
 import { AddLoanModal } from './src/components/AddLoanModal';
 import { AuthScreen } from './src/components/AuthScreen';
+import { ToastBanner, ToastState } from './src/components/ToastBanner';
+import { confirmAction } from './src/utils/uiFeedback';
 
 const fallbackProfile: CoupleProfile = {
   id: 'couple-1',
@@ -95,6 +97,30 @@ export default function App() {
   const [loans, setLoans] = useState<LoanItem[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [dbError, setDbError] = useState<string | null>(null);
+  const [toast, setToast] = useState<ToastState | null>(null);
+
+  const showToast = useCallback((type: ToastState['type'], message: string) => {
+    setToast({ type, message });
+  }, []);
+
+  const runWithFeedback = useCallback(
+    async (
+      loadingMsg: string,
+      successMsg: string,
+      errorMsg: string,
+      fn: () => Promise<void>
+    ) => {
+      showToast('loading', loadingMsg);
+      try {
+        await fn();
+        showToast('success', successMsg);
+      } catch (err: any) {
+        console.error(errorMsg, err);
+        showToast('error', err?.message || errorMsg);
+      }
+    },
+    [showToast]
+  );
 
   // Period filtering state
   const [periodOffset, setPeriodOffset] = useState<number>(0);
@@ -354,21 +380,27 @@ export default function App() {
   };
 
   const handleBatchDeleteTransactions = async (ids: string[]) => {
-    try {
-      await apiService.batchDeleteTransactions(ids);
-      await loadFromPostgres();
-    } catch (err: any) {
-      Alert.alert('Hata', err?.message || 'Seçili işlemler silinemedi.');
-    }
+    await runWithFeedback(
+      `${ids.length} işlem siliniyor...`,
+      `${ids.length} işlem silindi.`,
+      'Seçili işlemler silinemedi.',
+      async () => {
+        await apiService.batchDeleteTransactions(ids);
+        await loadFromPostgres();
+      }
+    );
   };
 
   const handleBatchUpdateOwner = async (ids: string[], paidBy: PartnerId | 'joint') => {
-    try {
-      await apiService.batchUpdateTransactions(ids, { paidBy });
-      await loadFromPostgres();
-    } catch (err: any) {
-      Alert.alert('Hata', err?.message || 'Seçili işlemler güncellenemedi.');
-    }
+    await runWithFeedback(
+      `${ids.length} işlem güncelleniyor...`,
+      `${ids.length} işlem güncellendi.`,
+      'Seçili işlemler güncellenemedi.',
+      async () => {
+        await apiService.batchUpdateTransactions(ids, { paidBy });
+        await loadFromPostgres();
+      }
+    );
   };
 
   const handleJoinCouple = async (code: string): Promise<CoupleProfile> => {
@@ -403,142 +435,156 @@ export default function App() {
   const nextMonthForecast = calculateNextMonthForecast(transactions, overdraftAccounts, loans);
 
   const handleSaveLoan = async (loan: LoanItem, isEditing: boolean) => {
-    try {
-      if (isEditing) {
-        await apiService.updateLoan(loan);
-      } else {
-        await apiService.addLoan(loan);
+    await runWithFeedback(
+      isEditing ? 'Kredi güncelleniyor...' : 'Kredi kaydediliyor...',
+      isEditing ? 'Kredi güncellendi.' : 'Kredi eklendi.',
+      'Kredi kaydedilemedi.',
+      async () => {
+        if (isEditing) {
+          await apiService.updateLoan(loan);
+        } else {
+          await apiService.addLoan(loan);
+        }
+        await loadFromPostgres();
       }
-      await loadFromPostgres();
-    } catch (err) {
-      console.error('Save loan error:', err);
-      Alert.alert('Hata', 'Kredi kaydedilemedi.');
-    }
+    );
   };
 
   const handleDeleteLoan = async (id: string) => {
-    try {
-      await apiService.deleteLoan(id);
-      await loadFromPostgres();
-    } catch (err) {
-      console.error('Delete loan error:', err);
-      Alert.alert('Hata', 'Kredi silinemedi.');
-    }
+    await runWithFeedback(
+      'Kredi siliniyor...',
+      'Kredi silindi.',
+      'Kredi silinemedi.',
+      async () => {
+        await apiService.deleteLoan(id);
+        await loadFromPostgres();
+      }
+    );
   };
 
   const handlePayLoanInstallment = (loan: LoanItem) => {
     const nextNum = loan.paidInstallments + 1;
-    Alert.alert(
+    confirmAction(
       'Taksit Ödemesi',
       `${loan.bankName} - ${loan.loanName} için ${nextNum}/${loan.totalInstallments}. taksit (${formatCurrency(loan.monthlyPayment)}) ödendi olarak işaretlenip giderlere eklensin mi?`,
-      [
-        { text: 'İptal', style: 'cancel' },
-        {
-          text: 'Öde',
-          onPress: async () => {
-            try {
-              await apiService.payLoanInstallment(loan.id);
-              await loadFromPostgres();
-            } catch {
-              Alert.alert('Hata', 'Taksit ödemesi kaydedilemedi.');
-            }
-          },
-        },
-      ]
+      async () => {
+        await runWithFeedback(
+          'Taksit ödeniyor...',
+          `${nextNum}/${loan.totalInstallments}. taksit ödendi.`,
+          'Taksit ödemesi kaydedilemedi.',
+          async () => {
+            await apiService.payLoanInstallment(loan.id);
+            await loadFromPostgres();
+          }
+        );
+      },
+      'Öde'
     );
   };
 
   const handleSaveOverdraft = async (account: OverdraftAccount, isEditing: boolean) => {
-    try {
-      if (isEditing) {
-        await apiService.updateOverdraftAccount(account);
-      } else {
-        await apiService.addOverdraftAccount(account);
+    await runWithFeedback(
+      isEditing ? 'Ek hesap güncelleniyor...' : 'Ek hesap kaydediliyor...',
+      isEditing ? 'Ek hesap güncellendi.' : 'Ek hesap eklendi.',
+      'Ek hesap kaydedilemedi.',
+      async () => {
+        if (isEditing) {
+          await apiService.updateOverdraftAccount(account);
+        } else {
+          await apiService.addOverdraftAccount(account);
+        }
+        await loadFromPostgres();
       }
-      await loadFromPostgres();
-    } catch (err) {
-      console.error('Save overdraft error:', err);
-      Alert.alert('Hata', 'Ek hesap kaydedilemedi.');
-    }
+    );
   };
 
   const handleDeleteOverdraft = async (id: string) => {
-    try {
-      await apiService.deleteOverdraftAccount(id);
-      await loadFromPostgres();
-    } catch (err) {
-      console.error('Delete overdraft error:', err);
-      Alert.alert('Hata', 'Ek hesap silinemedi.');
-    }
+    await runWithFeedback(
+      'Ek hesap siliniyor...',
+      'Ek hesap silindi.',
+      'Ek hesap silinemedi.',
+      async () => {
+        await apiService.deleteOverdraftAccount(id);
+        await loadFromPostgres();
+      }
+    );
   };
 
   const handleAddTransaction = async (newTx: Transaction) => {
-    try {
-      await apiService.addTransaction(newTx);
-      await loadFromPostgres();
-    } catch (err) {
-      console.error('Add transaction error:', err);
-      Alert.alert('Hata', 'İşlem veritabanına kaydedilemedi.');
-    }
+    await runWithFeedback(
+      'İşlem kaydediliyor...',
+      'İşlem eklendi.',
+      'İşlem veritabanına kaydedilemedi.',
+      async () => {
+        await apiService.addTransaction(newTx);
+        await loadFromPostgres();
+      }
+    );
   };
 
   const handleUpdateTransaction = async (updatedTx: Transaction) => {
-    try {
-      await apiService.updateTransaction(updatedTx);
-      await loadFromPostgres();
-    } catch (err) {
-      console.error('Update transaction error:', err);
-      Alert.alert('Hata', 'İşlem güncellenemedi.');
-    }
+    await runWithFeedback(
+      'İşlem güncelleniyor...',
+      'İşlem güncellendi.',
+      'İşlem güncellenemedi.',
+      async () => {
+        await apiService.updateTransaction(updatedTx);
+        await loadFromPostgres();
+      }
+    );
   };
 
   const handleDeleteTransaction = async (id: string) => {
-    try {
-      await apiService.deleteTransaction(id);
-      await loadFromPostgres();
-    } catch (err) {
-      console.error('Delete transaction error:', err);
-      Alert.alert('Hata', 'İşlem silinemedi.');
-    }
+    await runWithFeedback(
+      'İşlem siliniyor...',
+      'İşlem silindi.',
+      'İşlem silinemedi.',
+      async () => {
+        await apiService.deleteTransaction(id);
+        await loadFromPostgres();
+      }
+    );
   };
 
   const handleImportOCRTransactions = async (newTxs: Transaction[]) => {
-    await apiService.addTransactionsBatch(newTxs);
-    await loadFromPostgres();
+    showToast('loading', `${newTxs.length} ekstre işlemi aktarılıyor...`);
+    try {
+      await apiService.addTransactionsBatch(newTxs);
+      await loadFromPostgres();
 
-    // Auto-jump period selector to the imported statement's month so rows are immediately visible
-    const dates = newTxs
-      .map((t) => t.date)
-      .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
-      .sort();
-    if (dates.length > 0) {
-      const latestDate = dates[dates.length - 1];
-      const [ty, tm] = latestDate.split('-').map(Number);
-      const now = new Date();
-      const targetOffset = (ty - now.getFullYear()) * 12 + (tm - (now.getMonth() + 1));
-      if (!Number.isNaN(targetOffset)) {
-        setPeriodOffset(targetOffset);
+      // Auto-jump period selector to the imported statement's month so rows are immediately visible
+      const dates = newTxs
+        .map((t) => t.date)
+        .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
+        .sort();
+      let periodLabel = '';
+      if (dates.length > 0) {
+        const latestDate = dates[dates.length - 1];
+        const [ty, tm] = latestDate.split('-').map(Number);
+        const now = new Date();
+        const targetOffset = (ty - now.getFullYear()) * 12 + (tm - (now.getMonth() + 1));
+        if (!Number.isNaN(targetOffset)) {
+          setPeriodOffset(targetOffset);
+        }
+        periodLabel = ` (${ty}-${String(tm).padStart(2, '0')} dönemi)`;
       }
-      if (Platform.OS === 'web' && typeof window !== 'undefined') {
-        window.alert(`${newTxs.length} işlem bütçeye aktarıldı (${ty}-${String(tm).padStart(2, '0')} dönemi açıldı).`);
-      } else {
-        Alert.alert(
-          'Aktarım Tamamlandı',
-          `${newTxs.length} işlem bütçeye aktarıldı (${ty}-${String(tm).padStart(2, '0')} dönemi açıldı).`
-        );
-      }
+      showToast('success', `${newTxs.length} işlem bütçeye aktarıldı${periodLabel}.`);
+    } catch (err: any) {
+      showToast('error', err?.message || 'Ekstre işlemleri aktarılamadı.');
+      throw err;
     }
   };
 
   const handleAddCard = async (newCard: CardItem) => {
-    setCards((prev) => [...prev, newCard]);
-    try {
-      await apiService.addCard(newCard);
-    } catch (err) {
-      console.error('Add card error:', err);
-      Alert.alert('Hata', 'Kart veritabanına kaydedilemedi.');
-      loadFromPostgres();
-    }
+    await runWithFeedback(
+      'Kart kaydediliyor...',
+      'Kart eklendi.',
+      'Kart veritabanına kaydedilemedi.',
+      async () => {
+        await apiService.addCard(newCard);
+        await loadFromPostgres();
+      }
+    );
   };
 
   const handleAddSavingsContribution = async (
@@ -547,33 +593,39 @@ export default function App() {
     by: 'dudu' | 'bubu' | 'joint',
     note?: string
   ) => {
-    try {
-      await apiService.contributeGoal(goalId, amount, by, note);
-      await loadFromPostgres();
-    } catch (err) {
-      console.error('Contribute goal error:', err);
-      Alert.alert('Hata', 'Birikim kaydı veritabanına işlenemedi.');
-    }
+    await runWithFeedback(
+      'Birikim ekleniyor...',
+      `${formatCurrency(amount)} birikime eklendi.`,
+      'Birikim kaydı işlenemedi.',
+      async () => {
+        await apiService.contributeGoal(goalId, amount, by, note);
+        await loadFromPostgres();
+      }
+    );
   };
 
   const handleAddNewGoal = async (newGoal: SavingsGoal) => {
-    setGoals((prev) => [...prev, newGoal]);
-    try {
-      await apiService.addGoal(newGoal);
-    } catch (err) {
-      console.error('Add goal error:', err);
-      Alert.alert('Hata', 'Hedef veritabanına kaydedilemedi.');
-      loadFromPostgres();
-    }
+    await runWithFeedback(
+      'Hedef oluşturuluyor...',
+      'Yeni birikim hedefi eklendi.',
+      'Hedef veritabanına kaydedilemedi.',
+      async () => {
+        await apiService.addGoal(newGoal);
+        await loadFromPostgres();
+      }
+    );
   };
 
   const handleUpsertCategoryBudget = async (category: ExpenseCategory, limit: number) => {
-    try {
-      await apiService.upsertCategoryBudget(category, limit);
-      await loadFromPostgres();
-    } catch (err) {
-      Alert.alert('Hata', 'Kategori limiti kaydedilemedi.');
-    }
+    await runWithFeedback(
+      'Kategori limiti kaydediliyor...',
+      'Kategori limiti güncellendi.',
+      'Kategori limiti kaydedilemedi.',
+      async () => {
+        await apiService.upsertCategoryBudget(category, limit);
+        await loadFromPostgres();
+      }
+    );
   };
 
   const handleSettleDebt = () => {
@@ -586,53 +638,53 @@ export default function App() {
         ? `Sultan'ın Berkay'a olan ${amount.toLocaleString('tr-TR', { minimumFractionDigits: 2 })} ₺ borcu ödeşildi olarak kaydedilsin mi?`
         : `Berkay'ın Sultan'a olan ${amount.toLocaleString('tr-TR', { minimumFractionDigits: 2 })} ₺ borcu ödeşildi olarak kaydedilsin mi?`;
 
-    Alert.alert('Hesaplaşmayı Kaydet', text, [
-      { text: 'İptal', style: 'cancel' },
-      {
-        text: 'Ödeşildi',
-        onPress: async () => {
-          try {
+    confirmAction(
+      'Hesaplaşmayı Kaydet',
+      text,
+      async () => {
+        await runWithFeedback(
+          'Hesaplaşma kaydediliyor...',
+          'Hesaplaşma kaydedildi.',
+          'Hesaplaşma kaydedilemedi.',
+          async () => {
             await apiService.addSettlement(amount, fromPartner, toPartner, `${currentPeriod.label} hesaplaşması`);
             await loadFromPostgres();
-          } catch {
-            Alert.alert('Hata', 'Hesaplaşma kaydedilemedi.');
           }
-        },
+        );
       },
-    ]);
+      'Ödeşildi'
+    );
   };
 
   const handleUpdateProfile = async (updated: CoupleProfile) => {
-    setProfile(updated);
-    try {
-      const res = await apiService.updateProfile(updated);
-      setProfile(res.profile);
-    } catch (err) {
-      console.error('Update profile error:', err);
-      Alert.alert('Hata', 'Profil ayarları güncellenemedi.');
-    }
+    await runWithFeedback(
+      'Ayarlar güncelleniyor...',
+      'Profil ayarları kaydedildi.',
+      'Profil ayarları güncellenemedi.',
+      async () => {
+        const res = await apiService.updateProfile(updated);
+        setProfile(res.profile);
+      }
+    );
   };
 
   const handleResetData = () => {
-    Alert.alert(
+    confirmAction(
       'Verileri Temizle',
-      'Veritabanındaki tüm işlemler, kartlar ve birikim hedefleri silinecek. Onaylıyor musunuz?',
-      [
-        { text: 'İptal', style: 'cancel' },
-        {
-          text: 'Temizle',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              await apiService.resetCoupleData();
-              await loadFromPostgres();
-              setIsSyncVisible(false);
-            } catch (err) {
-              Alert.alert('Hata', 'Veritabanı sıfırlanamadı.');
-            }
-          },
-        },
-      ]
+      'Veritabanındaki tüm işlemler, kartlar, ek hesaplar, krediler ve birikim hedefleri silinecek. Onaylıyor musunuz?',
+      async () => {
+        setIsSyncVisible(false);
+        await runWithFeedback(
+          'Veriler sıfırlanıyor...',
+          'Tüm veriler temizlendi.',
+          'Veritabanı sıfırlanamadı.',
+          async () => {
+            await apiService.resetCoupleData();
+            await loadFromPostgres();
+          }
+        );
+      },
+      'Temizle'
     );
   };
 
@@ -661,6 +713,7 @@ export default function App() {
   return (
     <SafeAreaView style={styles.safeArea}>
       <StatusBar barStyle="dark-content" backgroundColor={Colors.card} />
+      <ToastBanner toast={toast} onDismiss={() => setToast(null)} />
 
       <CoupleHeader
         profile={profile}
@@ -1001,7 +1054,7 @@ export default function App() {
           );
         })}
         <Text style={styles.versionText} numberOfLines={1}>
-          v1.2.4
+          v1.3.0
         </Text>
       </View>
 

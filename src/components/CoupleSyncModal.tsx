@@ -49,6 +49,9 @@ export const CoupleSyncModal: React.FC<Props> = ({
   const [salaryDay, setSalaryDay] = useState(String(profile.salaryDay || 1));
   const [copiedCode, setCopiedCode] = useState(false);
   const [isJoining, setIsJoining] = useState(false);
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
+  const [profileFeedback, setProfileFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [backupFeedback, setBackupFeedback] = useState<string | null>(null);
   const [pairFeedback, setPairFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
@@ -128,22 +131,31 @@ export const CoupleSyncModal: React.FC<Props> = ({
     }
   };
 
-  const handleSaveNames = () => {
-    const parsedSalaryDay = Math.min(28, Math.max(1, parseInt(salaryDay, 10) || 1));
-    const updated: CoupleProfile = {
-      ...profile,
-      partner1: { ...profile.partner1, name: partner1Name },
-      partner2: { ...profile.partner2, name: partner2Name },
-      monthlyBudget: parseFloat(monthlyBudget) || 50000,
-      salaryDay: parsedSalaryDay,
-    };
-    onUpdateProfile(updated);
-    Alert.alert('Kaydedildi', 'Profil ayarları güncellendi.');
+  const handleSaveNames = async () => {
+    setProfileFeedback(null);
+    setIsSavingProfile(true);
+    try {
+      const parsedSalaryDay = Math.min(28, Math.max(1, parseInt(salaryDay, 10) || 1));
+      const updated: CoupleProfile = {
+        ...profile,
+        partner1: { ...profile.partner1, name: partner1Name },
+        partner2: { ...profile.partner2, name: partner2Name },
+        monthlyBudget: parseFloat(monthlyBudget) || 50000,
+        salaryDay: parsedSalaryDay,
+      };
+      await onUpdateProfile(updated);
+      setProfileFeedback({ type: 'success', text: 'Profil ayarları kaydedildi.' });
+    } catch (err: any) {
+      setProfileFeedback({ type: 'error', text: err?.message || 'Ayarlar güncellenemedi.' });
+    } finally {
+      setIsSavingProfile(false);
+    }
   };
 
   const handleExport = () => {
     storageService.exportBackup();
-    Alert.alert('Yedek Alındı', 'Verileriniz güvenle dışa aktarıldı.');
+    setBackupFeedback('Yedek verileri dışa aktarıldı.');
+    setTimeout(() => setBackupFeedback(null), 2500);
   };
 
   return (
@@ -300,9 +312,30 @@ export const CoupleSyncModal: React.FC<Props> = ({
               </View>
             </View>
 
-            <TouchableOpacity style={styles.saveNamesBtn} onPress={handleSaveNames}>
-              <Text style={styles.saveNamesBtnText}>Ayarları Güncelle</Text>
+            <TouchableOpacity
+              style={[styles.saveNamesBtn, isSavingProfile && { opacity: 0.7 }]}
+              onPress={handleSaveNames}
+              disabled={isSavingProfile}
+            >
+              {isSavingProfile ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <Text style={styles.saveNamesBtnText}>Ayarları Güncelle</Text>
+              )}
             </TouchableOpacity>
+            {profileFeedback && (
+              <Text
+                style={{
+                  marginTop: 6,
+                  fontSize: 11.5,
+                  fontWeight: '600',
+                  color: profileFeedback.type === 'success' ? Colors.income : Colors.expense,
+                  textAlign: 'center',
+                }}
+              >
+                {profileFeedback.text}
+              </Text>
+            )}
           </View>
 
           {/* Backup / Restore */}
@@ -320,6 +353,11 @@ export const CoupleSyncModal: React.FC<Props> = ({
                 <Text style={[styles.backupBtnText, { color: Colors.expense }]}>Sıfırla</Text>
               </TouchableOpacity>
             </View>
+            {backupFeedback && (
+              <Text style={{ marginTop: 6, fontSize: 11.5, fontWeight: '600', color: Colors.income, textAlign: 'center' }}>
+                {backupFeedback}
+              </Text>
+            )}
 
             {onLogout && (
               <TouchableOpacity

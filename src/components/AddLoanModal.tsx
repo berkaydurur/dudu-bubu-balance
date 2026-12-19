@@ -15,6 +15,7 @@ import { Colors } from '../constants/theme';
 import { LoanItem, LoanType, PartnerId } from '../types';
 import { PartnerVectorIcon } from './CustomIcons';
 import { apiService } from '../services/apiService';
+import { confirmAction } from '../utils/uiFeedback';
 
 interface Props {
   visible: boolean;
@@ -143,17 +144,15 @@ export const AddLoanModal: React.FC<Props> = ({
 
   const handleDelete = () => {
     if (!editingLoan || !onDeleteLoan) return;
-    Alert.alert('Krediyi Sil', `"${editingLoan.bankName} - ${editingLoan.loanName}" silinecek.`, [
-      { text: 'İptal', style: 'cancel' },
-      {
-        text: 'Sil',
-        style: 'destructive',
-        onPress: () => {
-          onDeleteLoan(editingLoan.id);
-          onClose();
-        },
+    confirmAction(
+      'Krediyi Sil',
+      `"${editingLoan.bankName} - ${editingLoan.loanName}" silinecek.`,
+      () => {
+        onDeleteLoan(editingLoan.id);
+        onClose();
       },
-    ]);
+      'Sil'
+    );
   };
 
   return (
