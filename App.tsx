@@ -546,10 +546,13 @@ export default function App() {
     );
   };
 
-  const handleImportOCRTransactions = async (newTxs: Transaction[]) => {
+  const handleImportOCRTransactions = async (
+    newTxs: Transaction[],
+    statementCardSync?: { cardId: string; totalDebt: number }
+  ) => {
     showToast('loading', `${newTxs.length} ekstre işlemi aktarılıyor...`);
     try {
-      await apiService.addTransactionsBatch(newTxs);
+      await apiService.addTransactionsBatch(newTxs, statementCardSync);
       await loadFromPostgres();
 
       // Auto-jump period selector to the imported statement's month so rows are immediately visible
@@ -568,7 +571,8 @@ export default function App() {
         }
         periodLabel = ` (${ty}-${String(tm).padStart(2, '0')} dönemi)`;
       }
-      showToast('success', `${newTxs.length} işlem bütçeye aktarıldı${periodLabel}.`);
+      const debtMsg = statementCardSync ? ' · Kart borcu güncellendi' : '';
+      showToast('success', `${newTxs.length} işlem aktarıldı${periodLabel}${debtMsg}.`);
     } catch (err: any) {
       showToast('error', err?.message || 'Ekstre işlemleri aktarılamadı.');
       throw err;
@@ -1054,7 +1058,7 @@ export default function App() {
           );
         })}
         <Text style={styles.versionText} numberOfLines={1}>
-          v1.3.0
+          v1.3.1
         </Text>
       </View>
 

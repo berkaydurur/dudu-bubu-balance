@@ -39,7 +39,10 @@ interface Props {
   preselectedCard?: CardItem | null;
   currentUserPartnerId?: PartnerId;
   onClose: () => void;
-  onImportTransactions: (transactions: Transaction[]) => Promise<void> | void;
+  onImportTransactions: (
+    transactions: Transaction[],
+    statementCardSync?: { cardId: string; totalDebt: number }
+  ) => Promise<void> | void;
 }
 
 const OCR_CATEGORIES: { key: ExpenseCategory; label: string }[] = [
@@ -73,6 +76,7 @@ export const OCRScannerModal: React.FC<Props> = ({
   const [showRawInput, setShowRawInput] = useState<boolean>(false);
   const [isParsingPdf, setIsParsingPdf] = useState<boolean>(false);
   const [isImporting, setIsImporting] = useState<boolean>(false);
+  const [syncCardDebt, setSyncCardDebt] = useState<boolean>(true);
 
   // Category & custom keyword rules state
   const [editingItemCategoryId, setEditingItemCategoryId] = useState<string | null>(null);
@@ -280,7 +284,11 @@ export const OCRScannerModal: React.FC<Props> = ({
 
     setIsImporting(true);
     try {
-      await onImportTransactions(newTransactions);
+      const statementCardSync =
+        syncCardDebt && selectedCardId && parseResult && parseResult.totalDebt > 0
+          ? { cardId: selectedCardId, totalDebt: parseResult.totalDebt }
+          : undefined;
+      await onImportTransactions(newTransactions, statementCardSync);
       onClose();
     } catch (err: any) {
       const msg = err?.message || 'Ekstre işlemleri veritabanına aktarılamadı.';
@@ -493,6 +501,31 @@ export const OCRScannerModal: React.FC<Props> = ({
                   Tespit Edilen Faiz & Vergi: {formatCurrency(parseResult.totalInterestAndFees)}
                 </Text>
               </View>
+            )}
+
+            {Boolean(selectedCardId) && parseResult.totalDebt > 0 && (
+              <TouchableOpacity
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 8,
+                  marginTop: 10,
+                  paddingTop: 10,
+                  borderTopWidth: 1,
+                  borderTopColor: Colors.border,
+                }}
+                onPress={() => setSyncCardDebt((v) => !v)}
+                activeOpacity={0.75}
+              >
+                <Ionicons
+                  name={syncCardDebt ? 'checkbox' : 'square-outline'}
+                  size={18}
+                  color={syncCardDebt ? Colors.textPrimary : Colors.textMuted}
+                />
+                <Text style={{ flex: 1, fontSize: 12, fontWeight: '600', color: Colors.textPrimary }}>
+                  Kartın güncel borcunu dönem borcuna eşitle ({formatCurrency(parseResult.totalDebt)})
+                </Text>
+              </TouchableOpacity>
             )}
           </View>
           )}

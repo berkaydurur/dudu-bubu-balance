@@ -555,12 +555,36 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && pathname === '/api/transactions/batch') {
       const body = await readBody(req);
       const list = Array.isArray(body.transactions) ? body.transactions : [];
+      const syncCardId = typeof body.cardId === 'string' && body.cardId ? body.cardId : null;
+      const statementTotalDebt =
+        typeof body.statementTotalDebt === 'number' && Number.isFinite(body.statementTotalDebt) && body.statementTotalDebt >= 0
+          ? body.statementTotalDebt
+          : null;
+      const shouldSetStatementDebt = Boolean(syncCardId && statementTotalDebt !== null);
+
       await withTransaction(async (client) => {
         for (const tx of list) {
-          await insertTransactionWithInstallments(client, couple.id, tx);
+          if (shouldSetStatementDebt && tx.cardId === syncCardId) {
+            // Skip incremental debt add; we'll set exact statement total debt below
+            await insertSingleTransactionRow(client, couple.id, tx, true);
+          } else {
+            await insertTransactionWithInstallments(client, couple.id, tx);
+          }
+        }
+        if (shouldSetStatementDebt) {
+          await client.query(
+            `UPDATE cards
+             SET current_debt = $1
+             WHERE id = $2 AND couple_id = $3`,
+            [statementTotalDebt, syncCardId, couple.id]
+          );
         }
       });
-      return sendJson(res, 201, { ok: true, count: list.length });
+      return sendJson(res, 201, {
+        ok: true,
+        count: list.length,
+        updatedCardDebt: shouldSetStatementDebt ? statementTotalDebt : null,
+      });
     }
 
     if (req.method === 'POST' && pathname === '/api/transactions/batch-delete') {

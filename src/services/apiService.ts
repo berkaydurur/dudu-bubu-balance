@@ -227,10 +227,17 @@ class ApiService {
     });
   }
 
-  async addTransactionsBatch(transactions: Transaction[]): Promise<void> {
+  async addTransactionsBatch(
+    transactions: Transaction[],
+    statementCardSync?: { cardId: string; totalDebt: number }
+  ): Promise<void> {
     await this.request('/api/transactions/batch', {
       method: 'POST',
-      body: JSON.stringify({ transactions }),
+      body: JSON.stringify({
+        transactions,
+        cardId: statementCardSync?.cardId,
+        statementTotalDebt: statementCardSync?.totalDebt,
+      }),
     });
   }
 
