@@ -1,4 +1,10 @@
-const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+const DEFAULT_MODELS = [
+  process.env.GEMINI_MODEL,
+  'gemini-2.5-flash',
+  'gemini-flash-latest',
+  'gemini-2.0-flash',
+].filter(Boolean);
+
 const ALLOWED_CATEGORIES = new Set([
   'market',
   'dining',
@@ -24,7 +30,8 @@ const ALLOWED_BANKS = new Set([
 ]);
 
 const SYSTEM_PROMPT = `Sen bir Türkiye banka / kredi kartı ekstresi ayrıştırma uzmanısın.
-Sana yüklenen bir veya daha fazla ekstre sayfasından (resim veya PDF) tüm bilgileri çıkar ve SADECE geçerli JSON döndür.
+Sana yüklenen TÜM ekstre sayfalarındaki (resim veya PDF) HER BİR harcama satırını eksiksiz çıkar ve SADECE geçerli JSON döndür.
+Satır atlama, özetleme yapma — tablodaki tüm harcama kalemlerini tek tek ekle.
 
 Kurallar:
 1. "Borç Tutarı (TL)" / "Tutar (TL)" sütunundaki GERÇEK işlem tutarını al. "Chip-para", "Bonus", "Puan" sütunundaki küçük ödül tutarlarını (ör. 0.30, 0.01, 0.13) ASLA işlem tutarı olarak alma.
@@ -61,6 +68,37 @@ export function isVisionConfigured() {
   return Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim());
 }
 
+function normalizeDateToIso(value) {
+  const s = String(value || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const m = /^(\d{1,2})[./\-](\d{1,2})[./\-](\d{2,4})$/.exec(s);
+  if (m) {
+    const day = m[1].padStart(2, '0');
+    const month = m[2].padStart(2, '0');
+    const year = m[3].length === 2 ? `20${m[3]}` : m[3];
+    return `${year}-${month}-${day}`;
+  }
+  return '';
+}
+
+function parseFlexibleAmount(val) {
+  if (typeof val === 'number') return Number.isFinite(val) ? Math.abs(val) : 0;
+  const raw = String(val || '').replace(/[^\d,.-]/g, '').trim();
+  if (!raw) return 0;
+  const lastComma = raw.lastIndexOf(',');
+  const lastDot = raw.lastIndexOf('.');
+  let norm = raw;
+  if (lastComma > lastDot) {
+    norm = raw.replace(/\./g, '').replace(',', '.');
+  } else if (lastDot > lastComma) {
+    norm = raw.replace(/,/g, '');
+  } else {
+    norm = raw.replace(/,/g, '.');
+  }
+  const n = Number.parseFloat(norm);
+  return Number.isFinite(n) ? Math.abs(n) : 0;
+}
+
 export async function parseStatementImagesWithGemini(files) {
   const apiKey = (process.env.GEMINI_API_KEY || '').trim();
   if (!apiKey) {
@@ -90,31 +128,56 @@ export async function parseStatementImagesWithGemini(files) {
     throw new Error('Geçerli dosya içeriği bulunamadı.');
   }
 
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    GEMINI_MODEL
-  )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const uniqueModels = [...new Set(DEFAULT_MODELS)];
+  let lastError = null;
+  let usedModel = null;
+  let rawText = null;
 
-  const response = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [{ parts }],
-      generationConfig: {
-        temperature: 0,
-        responseMimeType: 'application/json',
-      },
-    }),
-  });
+  for (const model of uniqueModels) {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      model
+    )}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-  if (!response.ok) {
-    const errBody = await response.text().catch(() => '');
-    throw new Error(`Gemini API hatası (${response.status}): ${errBody.slice(0, 200)}`);
+    try {
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts }],
+          generationConfig: {
+            temperature: 0,
+            maxOutputTokens: 8192,
+            responseMimeType: 'application/json',
+          },
+        }),
+      });
+
+      if (!response.ok) {
+        const errBody = await response.text().catch(() => '');
+        lastError = `Model ${model} HTTP ${response.status}: ${errBody.slice(0, 200)}`;
+        console.error('[visionOcr]', lastError);
+        continue;
+      }
+
+      const data = await response.json();
+      const textCandidate = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!textCandidate) {
+        lastError = `Model ${model} boş yanıt döndürdü.`;
+        console.error('[visionOcr]', lastError);
+        continue;
+      }
+
+      rawText = textCandidate;
+      usedModel = model;
+      break;
+    } catch (err) {
+      lastError = `Model ${model} istek hatası: ${err.message}`;
+      console.error('[visionOcr]', lastError);
+    }
   }
 
-  const data = await response.json();
-  const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
   if (!rawText) {
-    throw new Error('Gemini API boş yanıt döndürdü.');
+    throw new Error(lastError || 'Gemini API yanıt vermedi.');
   }
 
   let parsed;
@@ -122,7 +185,10 @@ export async function parseStatementImagesWithGemini(files) {
     parsed = JSON.parse(rawText);
   } catch {
     const jsonMatch = rawText.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) throw new Error('Gemini yanıtı JSON olarak ayrıştırılamadı.');
+    if (!jsonMatch) {
+      console.error('[visionOcr] JSON parse failed, snippet:', rawText.slice(0, 300));
+      throw new Error('Gemini yanıtı JSON olarak ayrıştırılamadı.');
+    }
     parsed = JSON.parse(jsonMatch[0]);
   }
 
@@ -133,11 +199,10 @@ export async function parseStatementImagesWithGemini(files) {
 
   const items = rawItems
     .map((item, idx) => {
-      const amount = Number(item.amount);
-      const date = String(item.date || '').trim();
+      const amount = parseFlexibleAmount(item.amount);
+      const date = normalizeDateToIso(item.date);
       const description = String(item.description || '').trim();
-      if (!description || !Number.isFinite(amount) || amount <= 0) return null;
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+      if (!description || amount <= 0 || !date) return null;
 
       if (!minIso || date < minIso) minIso = date;
       if (!maxIso || date > maxIso) maxIso = date;
@@ -160,13 +225,18 @@ export async function parseStatementImagesWithGemini(files) {
     })
     .filter(Boolean);
 
+  console.log(`[visionOcr] Success with ${usedModel}: ${items.length} items extracted from ${files.length} file(s)`);
+
   const rawBank = String(parsed.bank || 'other').toLowerCase();
   const bank = ALLOWED_BANKS.has(rawBank) ? rawBank : 'other';
-  const totalDebt = Number(parsed.totalDebt) || 0;
-  const minimumDue = Number(parsed.minimumDue) || (totalDebt ? Math.round(totalDebt * 0.2 * 100) / 100 : 0);
+  const totalDebt = parseFlexibleAmount(parsed.totalDebt);
+  const minimumDue =
+    parseFlexibleAmount(parsed.minimumDue) ||
+    (totalDebt ? Math.round(totalDebt * 0.2 * 100) / 100 : 0);
 
   return {
     source: 'gemini',
+    model: usedModel,
     bank,
     bankName: String(parsed.bankName || 'Banka Ekstresi'),
     cardLast4: String(parsed.cardLast4 || '----').replace(/\D/g, '').slice(-4) || '----',

@@ -503,10 +503,12 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST' && pathname === '/api/ocr/parse-images') {
       const body = await readBody(req, 20 * 1024 * 1024);
+      console.log(`[API] POST /api/ocr/parse-images files=${Array.isArray(body.files) ? body.files.length : 0}`);
       try {
         const result = await parseStatementImagesWithGemini(body.files);
         return sendJson(res, 200, result);
       } catch (err) {
+        console.error('[API /api/ocr/parse-images error]', err.message);
         if (err.code === 'GEMINI_NOT_CONFIGURED') {
           return sendJson(res, 503, {
             code: 'GEMINI_NOT_CONFIGURED',

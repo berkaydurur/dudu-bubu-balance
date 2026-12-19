@@ -248,8 +248,12 @@ export const OCRScannerModal: React.FC<Props> = ({
           setParseStatusText('');
           return;
         } catch (err: any) {
-          // If GEMINI_API_KEY is not configured yet, silently fall back to local PDF/Tesseract OCR
-          console.warn('[Vision OCR fallback to local]:', err?.message || err);
+          const reason = err?.message || 'Bilinmeyen hata';
+          console.warn('[Vision OCR fallback to local]:', reason);
+          setFileFeedback({
+            type: 'error',
+            text: `AI Vision kullanılamadı (${reason}) — yerel OCR deneniyor.`,
+          });
         }
       }
 
