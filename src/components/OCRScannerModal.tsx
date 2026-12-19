@@ -154,43 +154,77 @@ export const OCRScannerModal: React.FC<Props> = ({
 
     const input = document.createElement('input');
     input.type = 'file';
+    input.multiple = true;
     input.accept = '.pdf,.txt,.csv,image/*,.png,.jpg,.jpeg,.webp,.heic';
     input.onchange = async (e: any) => {
-      const file = e.target?.files?.[0];
-      if (!file) return;
+      const files: File[] = Array.from(e.target?.files || []);
+      if (files.length === 0) return;
+
+      // Keep natural order (e.g. page 1, 2, 3) when filenames contain numbers
+      files.sort((a, b) => a.name.localeCompare(b.name, 'tr', { numeric: true }));
+
       setFileFeedback(null);
       setIsParsingPdf(true);
-      const lowerName = String(file.name || '').toLowerCase();
-      const isImage =
-        String(file.type || '').startsWith('image/') ||
-        /\.(png|jpe?g|webp|heic|bmp|gif)$/.test(lowerName);
+
+      const extractedChunks: string[] = [];
+      const failedNames: string[] = [];
 
       try {
-        let text = '';
-        if (lowerName.endsWith('.pdf')) {
-          setParseStatusText('PDF okunuyor...');
-          const buffer = await file.arrayBuffer();
-          text = await extractTextFromPdfBuffer(buffer);
-        } else if (isImage) {
-          setParseStatusText('Görsel OCR başlatılıyor...');
-          text = await extractTextFromImageFile(file, (msg) => setParseStatusText(msg));
-        } else {
-          setParseStatusText('Dosya okunuyor...');
-          const buffer = await file.arrayBuffer();
-          text = new TextDecoder('utf-8').decode(buffer);
+        for (let i = 0; i < files.length; i++) {
+          const file = files[i];
+          const prefix = files.length > 1 ? `(${i + 1}/${files.length}) ` : '';
+          const lowerName = String(file.name || '').toLowerCase();
+          const isImage =
+            String(file.type || '').startsWith('image/') ||
+            /\.(png|jpe?g|webp|heic|bmp|gif)$/.test(lowerName);
+
+          try {
+            let text = '';
+            if (lowerName.endsWith('.pdf')) {
+              setParseStatusText(`${prefix}PDF okunuyor...`);
+              const buffer = await file.arrayBuffer();
+              text = await extractTextFromPdfBuffer(buffer);
+            } else if (isImage) {
+              setParseStatusText(`${prefix}Görsel OCR başlatılıyor...`);
+              text = await extractTextFromImageFile(file, (msg) =>
+                setParseStatusText(`${prefix}${msg}`)
+              );
+            } else {
+              setParseStatusText(`${prefix}Dosya okunuyor...`);
+              const buffer = await file.arrayBuffer();
+              text = new TextDecoder('utf-8').decode(buffer);
+            }
+            if (text.trim()) {
+              extractedChunks.push(text.trim());
+            } else {
+              failedNames.push(file.name);
+            }
+          } catch (err) {
+            console.error(`File/OCR extract error for ${file.name}:`, err);
+            failedNames.push(file.name);
+          }
         }
-        setStatementText(text);
+
+        const combinedText = extractedChunks.join('\n\n');
+        setStatementText(combinedText);
         setShowRawInput(true);
-        handleParseTextAutoRange(text, file.name);
-      } catch (err) {
-        console.error('File/OCR extract error:', err);
-        setShowRawInput(true);
-        setFileFeedback({
-          type: 'error',
-          text: isImage
-            ? 'Görsel OCR ile okunamadı. Daha net bir ekran görüntüsü deneyebilir veya metni yapıştırabilirsiniz.'
-            : 'Bu PDF şifreli veya taranmış görsel olabilir. Metni kopyalayıp aşağıdaki alana yapıştırabilirsiniz.',
-        });
+
+        if (!combinedText) {
+          setFileFeedback({
+            type: 'error',
+            text: 'Seçilen dosya/resimlerden metin okunamadı. Daha net görseller deneyebilir veya metni yapıştırabilirsiniz.',
+          });
+          return;
+        }
+
+        const label = files.length === 1 ? files[0].name : `${files.length} dosya`;
+        handleParseTextAutoRange(combinedText, label);
+        if (failedNames.length > 0) {
+          setFileFeedback({
+            type: 'error',
+            text: `Kısmi okuma: ${failedNames.join(', ')} okunamadı; diğer ${extractedChunks.length} dosya ayrıştırıldı.`,
+          });
+        }
       } finally {
         setIsParsingPdf(false);
         setParseStatusText('');
@@ -346,7 +380,7 @@ export const OCRScannerModal: React.FC<Props> = ({
           {/* 1. File Upload / Paste */}
           <View style={[styles.sectionBox, Shadows.soft]}>
             <Text style={styles.sectionTitle}>1. Ekstre Dosyası Yükle veya Metin Yapıştır</Text>
-            <Text style={styles.sectionSub}>PDF, resim (JPG/PNG), TXT veya CSV ekstrenizi yükleyin ya da metin yapıştırın:</Text>
+            <Text style={styles.sectionSub}>Tek veya birden fazla PDF, resim (JPG/PNG), TXT ya da CSV seçebilirsiniz:</Text>
 
             {/* Card Picker */}
             {cards.length > 0 && (
@@ -413,7 +447,7 @@ export const OCRScannerModal: React.FC<Props> = ({
               >
                 <Ionicons name="document-attach-outline" size={14} color={Colors.textPrimary} />
                 <Text style={styles.bankPillText} numberOfLines={1}>
-                  {isParsingPdf ? (parseStatusText || 'Okunuyor...') : 'Dosya / Resim Yükle'}
+                  {isParsingPdf ? (parseStatusText || 'Okunuyor...') : 'Dosya / Resim (Çoklu)'}
                 </Text>
               </TouchableOpacity>
               <TouchableOpacity
