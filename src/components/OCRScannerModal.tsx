@@ -29,7 +29,7 @@ import {
   saveCustomCategoryRules,
 } from '../services/ocrService';
 import { CATEGORY_META, formatCurrency } from '../services/budgetService';
-import { extractTextFromPdfBuffer } from '../services/pdfExtractor';
+import { extractTextFromImageFile, extractTextFromPdfBuffer } from '../services/pdfExtractor';
 import { MascotImages } from './DuduBubuMascots';
 import { PartnerVectorIcon } from './CustomIcons';
 
@@ -75,6 +75,8 @@ export const OCRScannerModal: React.FC<Props> = ({
   const [selectedCardId, setSelectedCardId] = useState<string>(preselectedCard?.id || cards[0]?.id || '');
   const [showRawInput, setShowRawInput] = useState<boolean>(false);
   const [isParsingPdf, setIsParsingPdf] = useState<boolean>(false);
+  const [parseStatusText, setParseStatusText] = useState<string>('');
+  const [fileFeedback, setFileFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [isImporting, setIsImporting] = useState<boolean>(false);
   const [syncCardDebt, setSyncCardDebt] = useState<boolean>(true);
 
@@ -128,52 +130,70 @@ export const OCRScannerModal: React.FC<Props> = ({
     }
     if (res.items.length === 0) {
       setShowRawInput(true);
-      Alert.alert(
-        'Satır Bulunamadı',
-        `${sourceLabel || 'Metin'} okundu ancak tarih + tutar içeren harcama satırı eşleşmedi. "Metin Yapıştır" alanından çıkarılan metni kontrol edebilirsiniz.`
-      );
+      setFileFeedback({
+        type: 'error',
+        text: `${sourceLabel || 'Metin'} okundu ancak tarih + tutar içeren satır eşleşmedi. Metni aşağıdan kontrol edebilirsiniz.`,
+      });
     } else if (sourceLabel) {
-      Alert.alert(
-        'Dosya Okundu',
-        `${sourceLabel} içerisinden ${res.items.length} işlem ayrıştırıldı (${res.startDate} – ${res.endDate}).`
-      );
+      setFileFeedback({
+        type: 'success',
+        text: `${sourceLabel} içerisinden ${res.items.length} işlem ayrıştırıldı (${res.startDate} – ${res.endDate}).`,
+      });
     }
   };
 
   const handleUploadFile = () => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') {
       setShowRawInput(true);
-      Alert.alert('Bilgi', 'Ekstre metnini aşağıdaki alana yapıştırıp Ayrıştır butonuna basabilirsiniz.');
+      setFileFeedback({
+        type: 'error',
+        text: 'Ekstre metnini aşağıdaki alana yapıştırıp Ayrıştır butonuna basabilirsiniz.',
+      });
       return;
     }
 
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = '.txt,.csv,.pdf';
+    input.accept = '.pdf,.txt,.csv,image/*,.png,.jpg,.jpeg,.webp,.heic';
     input.onchange = async (e: any) => {
       const file = e.target?.files?.[0];
       if (!file) return;
+      setFileFeedback(null);
       setIsParsingPdf(true);
+      const lowerName = String(file.name || '').toLowerCase();
+      const isImage =
+        String(file.type || '').startsWith('image/') ||
+        /\.(png|jpe?g|webp|heic|bmp|gif)$/.test(lowerName);
+
       try {
-        const buffer = await file.arrayBuffer();
         let text = '';
-        if (file.name.toLowerCase().endsWith('.pdf')) {
+        if (lowerName.endsWith('.pdf')) {
+          setParseStatusText('PDF okunuyor...');
+          const buffer = await file.arrayBuffer();
           text = await extractTextFromPdfBuffer(buffer);
+        } else if (isImage) {
+          setParseStatusText('Görsel OCR başlatılıyor...');
+          text = await extractTextFromImageFile(file, (msg) => setParseStatusText(msg));
         } else {
+          setParseStatusText('Dosya okunuyor...');
+          const buffer = await file.arrayBuffer();
           text = new TextDecoder('utf-8').decode(buffer);
         }
         setStatementText(text);
         setShowRawInput(true);
         handleParseTextAutoRange(text, file.name);
       } catch (err) {
-        console.error('PDF extract error:', err);
+        console.error('File/OCR extract error:', err);
         setShowRawInput(true);
-        Alert.alert(
-          'PDF Okunamadı',
-          'Bu PDF şifreli veya taranmış görsel (resim) olabilir. Metni kopyalayıp aşağıdaki alana yapıştırabilirsiniz.'
-        );
+        setFileFeedback({
+          type: 'error',
+          text: isImage
+            ? 'Görsel OCR ile okunamadı. Daha net bir ekran görüntüsü deneyebilir veya metni yapıştırabilirsiniz.'
+            : 'Bu PDF şifreli veya taranmış görsel olabilir. Metni kopyalayıp aşağıdaki alana yapıştırabilirsiniz.',
+        });
       } finally {
         setIsParsingPdf(false);
+        setParseStatusText('');
       }
     };
     input.click();
@@ -326,7 +346,7 @@ export const OCRScannerModal: React.FC<Props> = ({
           {/* 1. File Upload / Paste */}
           <View style={[styles.sectionBox, Shadows.soft]}>
             <Text style={styles.sectionTitle}>1. Ekstre Dosyası Yükle veya Metin Yapıştır</Text>
-            <Text style={styles.sectionSub}>PDF, TXT veya CSV banka ekstrenizi yükleyin ya da metni yapıştırın:</Text>
+            <Text style={styles.sectionSub}>PDF, resim (JPG/PNG), TXT veya CSV ekstrenizi yükleyin ya da metin yapıştırın:</Text>
 
             {/* Card Picker */}
             {cards.length > 0 && (
@@ -393,7 +413,7 @@ export const OCRScannerModal: React.FC<Props> = ({
               >
                 <Ionicons name="document-attach-outline" size={14} color={Colors.textPrimary} />
                 <Text style={styles.bankPillText} numberOfLines={1}>
-                  {isParsingPdf ? 'PDF Okunuyor...' : 'Dosya Yükle'}
+                  {isParsingPdf ? (parseStatusText || 'Okunuyor...') : 'Dosya / Resim Yükle'}
                 </Text>
               </TouchableOpacity>
               <TouchableOpacity
@@ -406,6 +426,30 @@ export const OCRScannerModal: React.FC<Props> = ({
                 </Text>
               </TouchableOpacity>
             </View>
+
+            {fileFeedback && (
+              <View
+                style={{
+                  marginTop: 8,
+                  paddingHorizontal: 10,
+                  paddingVertical: 7,
+                  borderRadius: 8,
+                  backgroundColor: fileFeedback.type === 'success' ? '#ECFDF5' : '#FEF2F2',
+                  borderWidth: 1,
+                  borderColor: fileFeedback.type === 'success' ? '#A7F3D0' : '#FECACA',
+                }}
+              >
+                <Text
+                  style={{
+                    fontSize: 11.5,
+                    fontWeight: '600',
+                    color: fileFeedback.type === 'success' ? Colors.income : Colors.expense,
+                  }}
+                >
+                  {fileFeedback.text}
+                </Text>
+              </View>
+            )}
 
             {showRawInput && (
               <View style={styles.rawInputBox}>

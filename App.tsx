@@ -1058,7 +1058,7 @@ export default function App() {
           );
         })}
         <Text style={styles.versionText} numberOfLines={1}>
-          v1.3.1
+          v1.3.2
         </Text>
       </View>
 

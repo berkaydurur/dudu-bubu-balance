@@ -54,3 +54,30 @@ export async function extractTextFromPdfBuffer(arrayBuffer: ArrayBuffer): Promis
 
   return allLines.join('\n');
 }
+
+/**
+ * Client-side image OCR using Tesseract.js loaded lazily from CDN
+ * so the main app bundle size stays minimal. Supports Turkish + English.
+ */
+export async function extractTextFromImageFile(
+  file: File,
+  onProgress?: (statusText: string) => void
+): Promise<string> {
+  onProgress?.('OCR motoru yükleniyor...');
+  const dynamicImport = new Function('url', 'return import(url)') as (url: string) => Promise<any>;
+  const tesseractMod = await dynamicImport(
+    'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.esm.min.js'
+  );
+  const Tesseract = tesseractMod.default || tesseractMod;
+
+  onProgress?.('Görsel taranıyor...');
+  const result = await Tesseract.recognize(file, 'tur+eng', {
+    logger: (m: any) => {
+      if (m?.status === 'recognizing text' && typeof m.progress === 'number') {
+        onProgress?.(`Görsel okunuyor... %${Math.round(m.progress * 100)}`);
+      }
+    },
+  });
+
+  return String(result?.data?.text || '').trim();
+}
